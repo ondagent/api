@@ -3,7 +3,10 @@ import { spawnSync } from "node:child_process";
 import test from "node:test";
 import { Keypair, SystemInstruction, Transaction } from "@solana/web3.js";
 import bs58 from "bs58";
-import { CHAIN, ENDPOINT, GENESIS, LAMPORTS, devnetRpc, fund, prepareTransfer } from "./rehearsal.mjs";
+import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { CHAIN, ENDPOINT, GENESIS, KEYPAIR_ENV, LAMPORTS, MIN_BALANCE, devnetRpc, fund, loadKeypair, prepareTransfer, requireBalance } from "./rehearsal.mjs";
 
 function fixture({
   genesis = GENESIS, onBlockhash, send = "ok", finalized = "ready", changeReceipt = () => {}, confirmation = "automated-test",
@@ -218,4 +221,70 @@ test("no acredita un recibo con signature, bytes, estado o deltas incorrectos", 
     await assert.rejects(f.submit(f.proposal), reason);
     assert.equal(f.calls.filter((m) => m === "sendTransaction").length, 1);
   }
+});
+
+function keyFile(mode = 0o600, content) {
+  const key = Keypair.generate();
+  const file = join(mkdtempSync(join(tmpdir(), "devnet-key-")), "key.json");
+  writeFileSync(file, content ?? JSON.stringify([...key.secretKey]));
+  chmodSync(file, mode);
+  return { key, file };
+}
+
+test("clave local: carga un keypair 0600 fuera del repo", () => {
+  const { key, file } = keyFile();
+  assert.equal(loadKeypair(file).publicKey.toBase58(), key.publicKey.toBase58());
+});
+
+test("clave local: rechaza permisos abiertos, formato inválido y rutas versionadas sin filtrar el secreto", () => {
+  assert.throws(() => loadKeypair(keyFile(0o644).file), /0600/);
+  const secret = "SECRETO-DE-PRUEBA-123";
+  const bad = keyFile(0o600, JSON.stringify([secret]));
+  assert.throws(() => loadKeypair(bad.file), (error) => /arreglo JSON de 64 bytes/.test(error.message) && !error.message.includes(secret));
+  assert.throws(() => loadKeypair(keyFile().file, { ignored: () => false }), /ignorada por git/);
+  assert.throws(() => loadKeypair(""), /vacío/);
+});
+
+test("clave local: una ruta dentro del repo y no ignorada se rechaza", () => {
+  const inside = new URL("./tracked-key.json", import.meta.url).pathname;
+  assert.throws(() => loadKeypair(inside), /ignorada por git/);
+});
+
+test("saldo: comprueba genesis y saldo finalizado sin airdrop", async () => {
+  const address = Keypair.generate().publicKey.toBase58();
+  const calls = [];
+  const events = [];
+  const rpc = async (method, params) => {
+    calls.push(method);
+    if (method === "getGenesisHash") return GENESIS;
+    assert.deepEqual([method, params], ["getBalance", [address, { commitment: "finalized" }]]);
+    return { value: MIN_BALANCE };
+  };
+  await requireBalance(rpc, address, { publish: (e) => events.push(e) });
+  assert.deepEqual(calls, ["getGenesisHash", "getBalance"]);
+  assert.deepEqual(events.map((e) => e.event), ["genesis-checked", "balance-checked"]);
+});
+
+test("saldo: sin fondos se detiene indicando la dirección, sin requestAirdrop", async () => {
+  const address = Keypair.generate().publicKey.toBase58();
+  const calls = [];
+  const rpc = async (method) => { calls.push(method); return method === "getGenesisHash" ? GENESIS : { value: 0 }; };
+  await assert.rejects(requireBalance(rpc, address, { publish: () => {} }), new RegExp(`Saldo insuficiente.*${address}`));
+  assert(!calls.includes("requestAirdrop"));
+});
+
+test("saldo: genesis incorrecto detiene antes de consultar el saldo", async () => {
+  const calls = [];
+  await assert.rejects(requireBalance(async (m) => { calls.push(m); return "otro"; }, "x", { publish: () => {} }), /Genesis distinto/);
+  assert.deepEqual(calls, ["getGenesisHash"]);
+});
+
+test("CLI: con clave inválida falla sin imprimir su contenido", () => {
+  const secret = "SECRETO-CLI-456";
+  const { file } = keyFile(0o600, JSON.stringify([secret]));
+  const result = spawnSync(process.execPath, [new URL("./rehearsal.mjs", import.meta.url).pathname, "--live", "--automated"], { env: { ...process.env, [KEYPAIR_ENV]: file } });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr.toString(), /Clave inválida/);
+  assert(!result.stderr.toString().includes(secret) && !result.stdout.toString().includes(secret));
+  assert.equal(result.stdout.toString(), "");
 });

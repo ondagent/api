@@ -14,6 +14,26 @@ npm test
 
 Una vez instaladas las dependencias, los tests no necesitan red. La fixture decodifica y verifica la firma Ed25519 de la transacción de prueba, comprueba la instrucción y simula las respuestas del RPC. Los slots, firmas y balances de la fixture **no son evidencia on-chain**.
 
+## Clave de prueba local (fondeo manual único)
+
+El RPC ya no sirve airdrops, así que el ensayo puede usar una clave de prueba **persistente y dedicada**, creada fuera del repo y fondeada una sola vez por una persona. Nunca uses una clave con fondos reales.
+
+1. Generá la clave en un directorio fuera del repo (o en `.devnet-keys/`, ignorado por git) con permisos 0600. Este comando solo imprime la dirección pública:
+
+   ```sh
+   mkdir -p ~/.capy/work && node -e 'const{Keypair}=require("@solana/web3.js");const fs=require("fs");const k=Keypair.generate();fs.writeFileSync(process.argv[1],JSON.stringify([...k.secretKey]),{mode:0o600});console.log(k.publicKey.toBase58())' ~/.capy/work/devnet-test-key.json
+   ```
+
+   (ejecutarlo dentro de `tools/devnet-rehearsal` tras `npm ci --ignore-scripts`; `solana-keygen new --no-bip39-passphrase -o <ruta>` también sirve).
+2. Una persona abre el [faucet web de devnet](https://faucet.solana.com/), pega esa dirección, elige devnet y reclama SOL de prueba (con 1 SOL sobra). Se hace una vez; el saldo persiste.
+3. Ejecutá el ensayo apuntando a la clave:
+
+   ```sh
+   DEVNET_KEYPAIR_PATH=~/.capy/work/devnet-test-key.json node rehearsal.mjs --live --automated
+   ```
+
+Con la variable definida el ensayo no llama a `requestAirdrop`: comprueba el genesis, lee el saldo `finalized` y, si no alcanza para 0,001 SOL más fees, se detiene e imprime la dirección a fondear. El resto no cambia: aprobación de un solo uso, firma etiquetada `automated-test-key`, recibo solo con la transacción `finalized`. La clave se rechaza si el archivo no es 0600 o si está dentro del repo sin estar ignorado por git; no se imprime en logs, eventos ni errores. Sin la variable, el comportamiento es el anterior (clave efímera).
+
 ## Intento contra devnet
 
 ```sh

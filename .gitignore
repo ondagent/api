@@ -5,3 +5,4 @@ dist/
 .eve/
 data/
 apps/api/data/
+.devnet-keys/

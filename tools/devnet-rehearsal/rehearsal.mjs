@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { readFileSync, statSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Keypair, SystemProgram, Transaction } from "@solana/web3.js";
@@ -10,6 +13,8 @@ export const CHAIN = "solana:devnet";
 export const GENESIS = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
 export const LAMPORTS = 1_000_000;
 const AIRDROP = 10_000_000;
+export const KEYPAIR_ENV = "DEVNET_KEYPAIR_PATH";
+export const MIN_BALANCE = LAMPORTS + 100_000;
 const TTL = 60_000;
 const FINALIZED = { commitment: "finalized" };
 
@@ -66,6 +71,43 @@ export async function fund(rpc, address, { publish, wait = sleep }) {
   assert.equal(recipientDeltaLamports, AIRDROP, "Delta del faucet no coincide");
   publish({ event: "airdrop-finalized", chain: CHAIN, genesis: GENESIS, asset: "SOL de prueba",
     signature, slot: tx.slot, recipient: address, lamports: AIRDROP, recipientDeltaLamports });
+}
+
+export function loadKeypair(path, { read = readFileSync, stat = statSync, ignored = isIgnoredOrOutsideRepo } = {}) {
+  assert(typeof path === "string" && path.length > 0, `${KEYPAIR_ENV} vacío`);
+  const file = resolve(path);
+  assert(ignored(file), "La clave debe estar fuera del repo o en una ruta ignorada por git");
+  const info = stat(file);
+  assert(info.isFile() && (info.mode & 0o077) === 0, "La clave debe ser un archivo con permisos 0600");
+  try {
+    return Keypair.fromSecretKey(Uint8Array.from(JSON.parse(read(file, "utf8"))));
+  } catch {
+    throw new Error("Clave inválida: se espera un arreglo JSON de 64 bytes (formato solana-keygen)");
+  }
+}
+
+function isIgnoredOrOutsideRepo(file) {
+  let root;
+  try {
+    root = execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd: dirname(file), stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
+  } catch {
+    return true;
+  }
+  try {
+    execFileSync("git", ["check-ignore", "-q", file], { cwd: root, stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function requireBalance(rpc, address, { publish }) {
+  await checkGenesis(rpc);
+  publish({ event: "genesis-checked", chain: CHAIN, genesis: GENESIS, endpoint: ENDPOINT });
+  const { value } = await rpc("getBalance", [address, FINALIZED]);
+  assert(Number.isSafeInteger(value) && value >= 0, "Balance inválido");
+  publish({ event: "balance-checked", chain: CHAIN, address, lamports: value, commitment: "finalized" });
+  assert(value >= MIN_BALANCE, `Saldo insuficiente: fondear ${address} una vez con el faucet web de devnet y reintentar`);
 }
 
 const monotonicEpochMs = () => Math.floor(performance.timeOrigin + performance.now());
@@ -136,9 +178,15 @@ if (import.meta.main) {
     assert(automated || (process.stdin.isTTY && process.stdout.isTTY && process.stderr.isTTY),
       "La confirmación de operador requiere una terminal");
     const publish = (event) => console.log(JSON.stringify({ mode: "live-devnet", ...event }));
-    const sender = Keypair.generate();
+    const keyPath = process.env[KEYPAIR_ENV];
+    const sender = keyPath ? loadKeypair(keyPath) : Keypair.generate();
     const recipient = Keypair.generate().publicKey;
-    await fund(devnetRpc, sender.publicKey.toBase58(), { publish });
+    if (keyPath) {
+      publish({ event: "key-loaded", source: KEYPAIR_ENV, address: sender.publicKey.toBase58() });
+      await requireBalance(devnetRpc, sender.publicKey.toBase58(), { publish });
+    } else {
+      await fund(devnetRpc, sender.publicKey.toBase58(), { publish });
+    }
     const confirmation = automated ? "automated-test" : "terminal-operator";
     const { proposal, challenge, submit } = prepareTransfer({ rpc: devnetRpc, sender, recipient, confirmation, publish });
     publish({ event: "proposal", confirmation, ...proposal });
