@@ -1,0 +1,11 @@
+{
+  "userId": "6683e3bb-b57d-4e6c-82cd-f42c34ec6e31",
+  "walletId": "347b33b2-6701-41e0-bebd-8128ec01042b",
+  "quoteId": "9feae67a-4ffb-4c04-a541-9aaad0d039d7",
+  "confirmationId": "9b5cb997-87c3-484f-8f9f-7df258d06d94",
+  "confirmationRecordHash": "8d3bacc3ee71b8a851674113bd95269c9588d5966b1a89821b739a913f87afbb",
+  "auditRows": 2,
+  "passwordHash": "$argon2id$v=19$m=65536,t=3,p=4$qOAAh0rIdiOZaSHNbxISaQ$FDtzGqsWWh0oPUc6YPxhzOTKZUdzxTLrAIAIpqLFqhk",
+  "passwordPlain": "correct horse battery staple",
+  "journalMode": "delete"
+}

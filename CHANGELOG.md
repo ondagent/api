@@ -1,0 +1,225 @@
+# Changelog
+
+## [Unreleased]
+
+### Added
+- **Backend de Onda en Go, vía de paridad (refs DIN-46, borrador sin deploy):** `backend-go/` implementa el mismo API que `apps/api` como target de build independiente — mismas rutas, campos JSON, status y códigos de error, sesión/CSRF, gate de confirmación con supersede y TTL, cadena de auditoría sha256 byte-exacta, 7 tools MCP sin autoridad de ejecución, OAuth 2.1 y SSE. Lee el mismo archivo SQLite de producción sin migración (reglas de boot de DIN-25/DIN-30 portadas: journal existente respetado, `busy_timeout`, retry acotado, 0 bytes vs corrupto). Driver `modernc.org/sqlite` (Go puro, sin CGO) y `golang.org/x/crypto` para verificar los hashes argon2id de Node. Probes: suite offline `go test ./... -short` (~6 s, 38 tests), replay shadow de 76 requests idénticos contra Node, cadena escrita por Node verificada y extendida por Go y viceversa, SSE vivo 1m32s. Node sigue siendo el runtime desplegado y `VERSION` no cambia; rollout en `deploy/README.md`. Detalle y límites en `backend-go/MIGRATION-REPORT.md`.
+
+### Changed
+- CI suma el job `go` (gofmt, vet y suite offline) en paralelo al job de Node.
+
+## [0.13.1] - 2026-11-29
+
+### Added
+- **Desarrollo local de la web contra la API pública (DIN-54):** `apps/web/vite.config.ts` proxea `/api`, `/mcp`, `/oauth`, `/.well-known` y `/health` al origen público (`ONDA_API_TARGET`, sobreescribible), así que un frontend local funciona sin CORS y sin backend. La cookie de sesión (`localhost`, `Path=/`, `HttpOnly`, `SameSite=Lax`, sin `Secure`) sobrevive al proxy sin cambios. Nueva guía probada de punta a punta en [`docs/dev-setup.md`](docs/dev-setup.md), con el camino local en Go (`PAPER_PLAN_ENABLED=true`, `EXECUTION_ENABLED=false`) y los límites de ensayar contra producción.
+
+## [0.13.0] - 2026-11-29
+
+### Added
+- **Aportes programados y desvío del plan (DIN-52, DIN-49):** la revisión del plan guarda un día de aporte (1–28). Cuando llega, el servidor registra una expectativa por período (`paper_plan_offers`) y nada más: no cotiza, no propone ni compra solo. La expectativa se materializa al guardar el plan, al arrancar y cada 5 minutos, siempre idempotente por período, así que sobrevive a un reinicio sin estado en memoria. `POST /api/v1/paper-plan/offers/{id}/prepare` convierte un aporte vencido en una propuesta por el mismo gate (tope y revisión incluidos), reusa la propuesta pendiente si existe y falla cerrado dejando el aporte visible. El informe suma `shortfallUsd` por revisión y la pantalla lo muestra en lenguaje llano. Ensayo local en Go, `PAPER_PLAN_ENABLED=false` por defecto y sin despliegue.
+
+## [0.12.0] - 2026-11-29
+
+### Added
+- **Pantalla de plan en la web (DIN-51, DIN-49):** `/plan` muestra el plan vigente, permite crearlo y editarlo sin pasar por el chat, lista el historial de revisiones con su vigencia UTC y renderiza el informe mensual del ledger, todo en ES/EN. Solo aparece con `paperPlanVersion: 1`; con Node muestra un aviso y no llama ninguna ruta. Las escrituras llevan `requestId` y el servidor las deduplica (nuevo `GET /api/v1/paper-plan/revisions`), y los códigos `PLAN_CHANGED` y `PLAN_DATA_UNAVAILABLE` se traducen en la UI. Las tablas del plan se crean al arrancar con reintentos dentro del presupuesto de boot y el proceso falla cerrado si el volumen sigue tomado. Sin despliegue; `PAPER_PLAN_ENABLED=false` por defecto.
+
+## [0.11.0] - 2026-11-29
+
+### Added
+- **Plan paper y actividad mensual (DIN-50, DIN-49):** en un ensayo local con Go, guardá un objetivo mensual de compras y un tope opcional por activo. La web y MCP comprueban el mismo tope antes de crear una propuesta; la firma web vuelve a verificarlo. El informe UTC compara compras conciliadas con la versión del plan vigente en cada fill y distingue las comisiones conocidas de las que no se registraron. `PAPER_PLAN_ENABLED=false` por defecto; sin cambio de despliegue ni de ejecución real.
+
+## [0.10.2] - 2026-11-29
+
+### Fixed
+- **Imagen Go sin root (refs DIN-47):** ejecuta como UID/GID 65532 y prepara `/data` con ese propietario para volúmenes Docker nuevos. CI construye la imagen y verifica el usuario; los volúmenes restaurados y Azure Files requieren verificar permisos por separado. Sin despliegue.
+
+## [0.10.1] - 2026-11-29
+
+### Changed
+- **Auditoría de diseño manual de las superficies de la demo (refs DIN-44):** como el skill gstack-design-review depende de Aside y de binarios que no existen en esta máquina, se hizo el pase manual de las 10 categorías sobre Chromium real. Correcciones: targets táctiles de 44 px en chips, tabs, copiar, tour y banner en móvil o puntero grueso; código del panel de agente a 12 px; `color-scheme: dark` en `:root` (scrollbars y controles nativos); banner demo más compacto en móvil; se quitan los tres botones de bienvenida que duplicaban a los prompts sugeridos.
+- **Docs:** `docs/roadmap.md` (fila 1.4, demo del producto) y spec 07 §5.8 (panel "Conectá tu agente", prueba `tools/list` server-side, reglas de la sesión demo para el MCP). Sin cambios de API.
+
+## [0.10.0] - 2026-11-29
+
+### Added
+- **Demo del producto, un clic y sin registro (refs DIN-44, alcance demo interna):** botón "Probar sin registrarme" que crea un usuario efímero (`demo-…@demo.onda.invalid`, sin contraseña, no puede hacer login ni registrarse con ese dominio) con una paper wallet y US$ 1.000 USDC paper, la misma cookie de sesión que un login normal y un banner visible "Demo · paper". Vence a las 24 h (`DEMO_TTL_HOURS`): la sesión y sus tokens MCP dejan de servir y un barrido cada 5 minutos borra usuario, wallet, ledger, quotes, confirmaciones, órdenes y tokens (el audit log encadenado se conserva sin datos personales). Rate limit por IP (`DEMO_PER_IP_PER_HOUR`, default 3), tope global de sesiones activas (`DEMO_MAX_ACTIVE`, default 200 → 503) y un solo token MCP activo por demo; las demos no autorizan clientes OAuth. Detrás de `DEMO_MODE_ENABLED` (default `false`: `POST /api/v1/demo/session` responde 404 y `/health` informa `demoModeEnabled`). Con `TRUST_PROXY=true` el límite por IP usa `X-Forwarded-For` (necesario detrás del ingress de Azure). `EXECUTION_ENABLED` no se toca.
+- **Tour guiado de primera vez (ES/EN):** 5 pasos (pedir en el chat, cotización y tarjeta, deslizar para firmar, recibo y saldo, ficha del activo y agente) con Saltar, Esc, foco accesible y "Ver tour" para repetirlo.
+- **Panel "Conectá tu agente":** crea el token con un clic y arma bloques copy-paste para Claude Desktop (`mcp-remote`), Cursor y curl con la URL real de `/mcp` y el token de una sola vez; "Probar conexión" (`POST /api/v1/settings/mcp-test`) llama `tools/list` desde el servidor y muestra cuántas herramientas respondió. Verifica el token y el MCP de Onda, no el cliente del usuario.
+- **Prompts sugeridos en el chat (español primero)** y un intent determinístico de ficha: "dame la ficha de NVDAx" abre la ficha del activo (precio en vivo de Jupiter), sin cotizar ni crear confirmación. El parser ahora también reconoce el ticker `NVDAx`/`SPYx`/`AAPLx`.
+
+### Changed
+- Tabla nueva `demo_users` (migración idempotente, no toca `users`). `/api/v1/me` devuelve `demo` con el vencimiento.
+
+## [0.9.0] - 2026-11-28
+
+### Added
+- **OAuth 2.1 para el MCP de Onda, roadmap 1.3 (detrás de `MCP_OAUTH_ENABLED`, default `false`):** Onda actúa como authorization server para clientes MCP. Publica metadata de recurso protegido (RFC 9728, `/.well-known/oauth-protected-resource[/mcp]`) y del servidor de autorización (RFC 8414), registro dinámico de clientes públicos (RFC 7591, redirects https o loopback, rate limited), authorization code con PKCE S256 obligatorio, binding de audiencia con `resource` (RFC 8707) e `iss` en la respuesta (RFC 9207), refresh tokens rotativos con revocación de la conexión si se reutiliza uno, y revocación RFC 7009. La pantalla de consentimiento corre dentro de la sesión web existente (login, CSRF, el usuario puede reducir permisos). Los tokens son opacos y se guardan solo como hash. Mismos tres scopes cerrados (`read:portfolio`, `quote`, `propose`); no existe scope `execute` ni `confirm`. Las conexiones OAuth aparecen en Settings con vencimiento (90 días máximo) y se revocan al instante, venciendo las propuestas pendientes creadas bajo esa conexión. Con el flag apagado todo endpoint OAuth responde 404 y `/mcp` se comporta como en 0.7.1; los API tokens de 90 días siguen funcionando con el flag prendido o apagado. 13 tests con el cliente OAuth oficial del SDK de MCP contra HTTP real local. **No se probó con ChatGPT, Claude ni Cursor**, y no se prendió en producción.
+
+## [0.8.0] - 2026-11-28
+
+### Added
+- **PoC de wallet embebida Privy en devnet, apagado por defecto (refs AGEN-49):** panel "Wallet Onda (prueba devnet)" tras `VITE_PRIVY_ENABLED`, aislado como isla React cargada con `import()` (sin cambio en el bundle con el flag apagado). Login por email, dirección, saldo devnet y transferencia de prueba (máx. 0,005 SOL) que exige confirmación explícita en pantalla antes de pedir la firma y muestra recibo solo `finalized`. Onda no usa signers delegados ni `showWalletUIs: false`, y el backend y el MCP no tienen signer ni secreto. Tests unitarios, DOM y estáticos del gate. **El login real con código de email, la firma y el envío live quedan sin probar**; sin compatibilidad Jupiter. Ver `docs/privy-wallet-poc.md`.
+
+## [0.7.2] - 2026-11-28
+
+### Added
+- **Clave de prueba local para el ensayo devnet (refs DIN-40):** si `DEVNET_KEYPAIR_PATH` apunta a un keypair (arreglo JSON de 64 bytes, formato `solana-keygen`), el ensayo lo usa como emisor en lugar de generar una clave y pedir `requestAirdrop` (que devuelve 410). El archivo debe tener permisos 0600 y estar fuera del repo o en una ruta ignorada por git (`.devnet-keys/` ya lo está). Se verifica el genesis y un saldo finalizado suficiente; si falta saldo, se detiene e imprime la dirección pública para fondearla una vez a mano con el faucet web. Se conservan todas las guardas: genesis exacto, aprobación de un solo uso, firma etiquetada como automatizada y recibo solo con la transacción `finalized`. La clave nunca se imprime ni aparece en errores. 7 tests nuevos con fixtures; la evidencia on-chain sigue pendiente de fondeo humano.
+
+## [0.7.1] - 2026-11-28
+
+### Added
+- **Ensayo de transferencia aislado en Solana devnet (refs DIN-40):** `tools/devnet-rehearsal/` es una tool de test fuera del monorepo, sin dependencias de la app. Verifica el genesis exacto de devnet, fondea con `requestAirdrop` si el RPC lo permite, exige una aprobación de un solo uso con vencimiento y firma una transferencia de 0,001 SOL de prueba con una clave efímera generada en memoria. Genera recibo solo con la transacción `finalized`: mismos bytes, `meta.err = null`, delta del destinatario y débito del emisor iguales a lo aprobado. Si el envío queda incierto no reenvía, y solo consulta por la signature local. No usa la app, Phantom, Jupiter ni producción, y no reclama firma humana de wallet. 12 tests con fixtures. **El RPC público de devnet ya no sirve airdrops (HTTP 410 en 2026-11-28), así que la evidencia live de depósito y transferencia finalizada queda pendiente**; no se inventó.
+
+## [0.7.0] - 2026-11-28
+
+### Added
+- **Wallet Solana en modo consulta (refs DIN-36):** conectá o desconectá Phantom desde la web para ver la dirección pública, SOL, USDC y los xStocks del registry en Mainnet. En Devnet se ven SOL y USDC de prueba, sin xStocks. El panel está separado del ledger paper y no solicita firmas ni habilita operaciones.
+
+## [0.6.3] - 2026-11-28
+
+### Added
+- **CI para PRs y pushes a `main` (refs DIN-38):** instalación con lockfile congelado y caché del store de pnpm, build, tests y render del overlay kind. No despliega ni arranca un clúster.
+
+### Fixed
+- Los tests de MCP y SSE usan fixtures para Jupiter y Solana RPC en lugar de esperar a los servicios en vivo. Se mantienen los clientes HTTP reales contra el servidor local.
+
+## [0.6.2] - 2026-11-28
+
+### Fixed
+- **Kubernetes local, sin cambios en Azure (refs DIN-34, reemplaza el diseño de PR #26):** overlay kind que usa la imagen del Dockerfile del repo, una réplica con `Recreate` y un PVC local. Incluye un ensayo con datos sintéticos de arranque, SSE, MCP y recuperación SQLite. Se retiraron los manifests de ingress y la recomendación inválida de un system pool AKS de un nodo B-series. AKS queda diferido; Gateway API y Azure Disk CSI son opciones futuras, no validadas por kind. Esta versión no se despliega en Container Apps como parte del cambio.
+
+## [0.6.1] - 2026-11-28
+
+> Diseño histórico (PR #26), reemplazado por 0.6.2. No aplicar sus manifests ni usar su presupuesto.
+
+### Added
+- **Diseño preliminar para correr Onda en AKS (PR #26, refs DIN-34):** borradores de manifests y opciones de almacenamiento y red, sin aprovisionar ni desplegar. Se conserva el antecedente en el PR original; la preparación vigente usa kind local.
+
+## [0.6.0] - 2026-11-28
+
+### Added
+- **Updates en vivo por SSE — roadmap 1.1 (refs DIN-35):** nuevo endpoint autenticado `GET /api/v1/events` con la misma cookie de sesión web (sin sistema de auth nuevo; GET no muta, así que no exige CSRF como los POST del codebase). Eventos: `ready` al conectar; `quotes` (broadcast: precio y cambio 24 h por símbolo del registry con `asOf`, tick de 12 s servido desde el cache Jupiter `price/v3` de 60 s existente — ninguna fuente de precios nueva y como máximo 1 request por mint/minuto a Jupiter sin importar los clientes); `confirmation` (solo al dueño: `proposed/pending_confirmation/confirmed/executing/executed/rejected/expired/superseded/failed`, emitido desde las transiciones reales de la DB incluyendo expiración por barrido de 5 s y revocación de token MCP); y `portfolio` (solo al dueño tras `executed`/`failed`: señal liviana para que la UI refetchee el snapshot autoritativo de `/portfolio` + `/transactions`, sin duplicar la lógica de valuación en el payload). Heartbeat como comentario SSE cada 20 s (`: heartbeat`) que además cierra el stream de forma elegante cuando la sesión vence o se revoca (logout). Aislamiento por usuario probado con cliente SSE real sobre HTTP: dos sesiones simultáneas, A recibe su `confirmation` y B no recibe nada de A (y viceversa). La web se suscribe con `EventSource` (reconexión con backoff 1s→30s, indicador de estado en vivo en el header, tarjetas de confirmación y ficha del activo se actualizan con los eventos) y si SSE cae degrada al refresh de 30 s previo sin romperse; el stream se cierra al salir. Las reglas del gate no cambian: un refresh de cotización sigue creando una confirmation nueva (Q2) y SSE solo transporta eventos. El MCP no se toca (polling por Q-M4), `EXECUTION_ENABLED` sigue `false`, y las únicas env nuevas son `SSE_PRICE_TICK_MS`/`SSE_HEARTBEAT_MS` con defaults seguros documentados en `.env.example`. Tests nuevos deterministas (hub por usuario, snapshot del registry, expiración, aislamiento e2e por HTTP y reject vía A... (line truncated to 2000 chars)
+
+## [0.5.5] - 2026-11-28
+
+### Changed
+- **Docs y landing sincronizados con el estado real del MCP (refs DIN-33):** el MCP de Onda está prendido en producción desde el 2026-11-27 (revisión `onda--0000006`, `/health` reporta `mcpEnabled:true`) como demo interna y fue probado end-to-end con un cliente MCP real (7 tools: quote → propose → pending → slide-to-sign físico → ejecutado paper). `README.md`/`README.es.md` y `docs/roadmap.md` ya no dicen que está apagado en Azure: indican cómo conectar (Settings → token → cualquier cliente MCP en `/mcp` con Bearer) y qué sigue pendiente (dominio propio Q-M3 para onboarding público, OAuth 2.1 en fase 1.3, H11 abierto). La landing marca la puerta MCP como `Live — internal demo` / `En vivo — demo interna` con la pista mínima de conexión. Se mantiene la honestidad vigente: paper solamente, `executionEnabled:false`, URL cruda de Azure sin dominio propio, sin directorios públicos. `serverVersion` pasa a 0.5.5 (toma efecto en el próximo deploy de la app; este PR de docs no requiere redeploy de la app).
+
+## [0.5.4] - 2026-11-27
+
+### Fixed
+- **El boot de 0.5.2 no podía abrir la DB WAL existente en Azure Files (refs DIN-25):** contra la DB de producción (creada en WAL por 0.5.0, con `-wal`/`-shm` vivos en el share SMB), `openDb` forzaba `PRAGMA journal_mode=DELETE` antes de cualquier lectura, y ese switch exige un lock EXCLUSIVE que SMB no concede en ese momento: la revisión nueva crash-loopeaba con `DbBusyError` (`database is locked`, errcode 5) incluso booteando SOLA, mientras la 0.5.0 (WAL) abría la misma DB segundos después (AGEN-34). Repro local: contra una conexión WAL viva (o un holder `BEGIN EXCLUSIVE`), `PRAGMA journal_mode=DELETE` falla errcode 5 al instante incluso con `busy_timeout`, mientras un `SELECT` puro tiene éxito — el switch forzado es lo único que demanda el exclusivo. Fix: una DB existente (header válido; el modo detectado sale de leer el journal_mode vivo, sin forzar switch) se abre respetando su journal mode (log `[db] existing database ... respecting journal_mode=...`); `SQLITE_JOURNAL_MODE` solo se aplica al crear una DB NUEVA (default `DELETE` documentado, opt-in a `WAL` sin cambios). Además, el open+init ahora reintenta con backoff con jitter dentro de un presupuesto acotado de ~30s (`SQLITE_BOOT_BUDGET_MS` / `busyBudgetMs`) antes de levantar `DbBusyError`, porque un lock residual sobre SMB puede sobrevivir a una sola ventana de `busy_timeout` (AGEN-34: lock presente >3 min con la revisión nueva sola); `busy_timeout` por intento se mantiene, y el init idempotente converge tras un intento parcial. Lazy init RECHAZADO (registro en el PR): no hay readiness probe configurado en el container (ni `HEALTHCHECK` en el Dockerfile ni probes en Container Apps), el proceso solo escucha tras `openDb`, así que el presupuesto de reintentos ES el presupuesto de readiness durante la transición. NUNCA se borra una DB no vacía ni un sidecar `-wal`/`-shm` como recuperación; la tolerancia 0-byte de DIN-25 queda intacta. Tests nuevos (36/36, baseline 29): DB WAL existente con sidecars vivos abre,... (line truncated to 2000 chars)
+
+### Changed
+- **`SQLITE_BOOT_BUDGET_MS` (default 30000):** presupuesto total del retry del boot de SQLite, documentado en `.env.example` y en `deploy/README.md`. El journal mode de una DB existente ya no es gobernado por `SQLITE_JOURNAL_MODE` (eso solo vale para DBs nuevas desde 0.5.4).
+
+## [0.5.3] - 2026-11-27
+
+### Fixed
+- **Clone desde cero roto en `pnpm install` (refs DIN-28):** `pnpm-workspace.yaml` solo allow-listeaba el build script de `esbuild`; en un clone fresco con pnpm 12 el install abortaba con `ERR_PNPM_IGNORED_BUILDS` para `argon2`, `bufferutil` y `utf-8-validate` (el Dockerfile ya pasaba esos `--allow-build` a mano, por eso prod nunca lo vio). Ahora `allowBuilds` declara los cuatro paquetes y el install limpio pasa sin `pnpm approve-builds` interactivo. Verificado en clone público anónimo: `pnpm install` → `pnpm build` → `pnpm test` 29/29.
+
+### Changed
+- **Quickstart reescrito en README EN/ES (refs DIN-28):** prerrequisitos explícitos (Node >= 24, pnpm 12.11.2 vía `packageManager`/`corepack`), advertencia de que la API no carga `.env` automáticamente (sin dotenv: hay que exportar las variables o sourcear el archivo), arranque web con `VITE_API_URL=http://localhost:3001` (sin eso el cliente llama al mismo origen y no encuentra la API en dev), notas de primer arranque (boot fail-closed contra Jupiter con reintentos por rate-limit del tier keyless, `./data/` escribible) y requisitos previos de `pnpm e2e`.
+- **Sección "Run the Onda MCP locally" / "Correr el MCP de Onda localmente" en README EN/ES (refs DIN-28):** cómo prender `MCP_ENABLED`, crear el token en Settings y conectar un cliente MCP real contra `http://localhost:3001/mcp` (7 tools). Verificado con el cliente del SDK: token creado vía API, `listTools` + `onda_list_assets` + `onda_get_limits` OK.
+- **`.env.example` documenta el serving de producción (refs DIN-28):** nota de que el archivo no se auto-carga y vars comentadas `SERVE_WEB`/`WEB_DIST` que el código lee en `apps/api/src/app.ts`.
+- **`CONTRIBUTING.md` nuevo (refs DIN-28):** checklist corto de PR con la regla de paper trail (VERSION + CHANGELOG + refs sincronizadas) que antes vivía solo en las reglas del crew.
+- **Conteo de tools MCP corregido a 7** en README EN/ES y `docs/roadmap.md` (quedó en 6 tras sumar `onda_get_asset_info` en 0.5.0).
+
+## [0.5.2] - 2026-11-27
+
+### Fixed
+- **Boot de SQLite robusto sobre Azure Files / SMB (refs DIN-25):** `openDb` (apps/api/src/db.ts) ahora aplica `PRAGMA busy_timeout` (default 5000 ms, `SQLITE_BUSY_TIMEOUT_MS`) ANTES de `journal_mode`, así un solape de revisiones espera en vez de crash-loopear; un archivo preexistente de 0 bytes se borra y se recrea con un warning claro (path + tamaño), y un archivo no vacío que no abre NUNCA se borra: el boot falla con el error original envuelto en `DbCorruptError` (la seguridad de los datos manda sobre la liveness). Un lock que sobrevive al timeout falla con `DbBusyError` tipado. La inicialización de schema ya era idempotente (`IF NOT EXISTS` + chequeo de columna) y queda así para que un reintento tras init parcial converja. Nuevos tests: boot con archivo 0-byte (warning capturado), datos válidos que sobreviven un reopen sin unlink, archivo corrupto no vacío intacto, y solape con write lock sostenido que libera dentro del timeout y abre.
+- **Journal mode seguro en SMB (refs DIN-25):** el default pasa de WAL a `DELETE` vía `SQLITE_JOURNAL_MODE` (configurable; `DELETE`/`TRUNCATE`/`WAL`/etc., inválido → `DELETE`). En Azure Files el WAL dejó dos incidentes (AGEN-28: archivo 0-byte que no abre en WAL sobre SMB; AGEN-31: segunda revisión con `locking protocol` porque la vieja retenía el lock WAL). `DELETE` usa journal de rollback efímero, sin archivos `-wal`/`-shm` persistentes sobre SMB; el costo (un writer por vez, lecturas bloqueadas durante un write) es aceptable para esta app single-replica/paper. En disco local confiable se puede volver a WAL con `SQLITE_JOURNAL_MODE=WAL`.
+
+## [0.5.1] - 2026-11-27
+
+### Changed
+- Landing con demo guiada del flujo real (refs DIN-24).
+
+## [0.5.0] - 2026-11-27
+
+### Added
+- **Ficha por activo (info + IPO/inception) en web y MCP (refs DIN-26):** `GET /api/v1/assets` y `GET /api/v1/assets/:symbol` devuelven la vista mergeada por activo (registry + datos vivos de Jupiter con cache server-side de 60s y fail-soft a null: precio, cambio 24h, volumen 24h, market cap del subyacente vía `stockData` de price/v3, holders, estándar Token-2022; + dataset curado tipado en `apps/api/src/asset-info.ts` con emisor xStocks/Backed, subyacente, exchange, sector y fecha IPO/inception — SPY 1993-01-22 inception, AAPL 1980-12-12 IPO, NVDA 1999-01-22 IPO — cada campo con `sourceName`/`sourceUrl`/`asOf`). Los campos sin fuente honesta y keyless (dividend yield) quedan null/ausentes: no se inventan números ni se cachean precios como estáticos.
+- **MCP: nueva tool read-only `onda_get_asset_info`** (7 tools; scope existente `read:portfolio`, sin scopes nuevos y sin tool execution-adjacent): misma ficha tipada con fuente/asOf y `mode:"paper"`. Justificación: `onda_list_assets` debe seguir liviana para resolver símbolos; la ficha completa es una lectura distinta y opt-in.
+- **Web: panel de ficha del activo en el rail** (sin modal: la app no tiene modales y el rail ya es el lenguaje de detalle), alcanzable desde las filas de watchlist y desde posiciones, en ES y EN (todas las strings nuevas en ambos diccionarios de `i18n.ts`), con nota de respaldo 1:1 xStocks, microcopy `Fuente: … · al …` para lo curado y precio desde el mismo path de Jupiter. Acento V1 `--lime` (#a8c256), sin colores nuevos.
+- Tests: shaping del endpoint de assets incl. fail-soft con Jupiter caído, schema del dataset curado, y `onda_get_asset_info` con el cliente MCP real del SDK.
+
+## [0.4.1] - 2026-11-27
+
+### Changed
+- Paleta de acento V1 Lima domado en landing + app (refs DIN-21).
+
+
+## [0.4.0] - 2026-11-27
+
+### Added
+- **Onda MCP (fase 1.2, spec 07) detrás de `MCP_ENABLED` (default `false`; no prendido en Azure):** servidor MCP remoto Streamable HTTP stateless en `/mcp` sobre el mismo Fastify, con el SDK oficial `@modelcontextprotocol/sdk@1.32.2`. 6 tools sin tool de ejecución/confirmación: `onda_list_assets`, `onda_get_portfolio`, `onda_get_limits`, `onda_quote_swap`, `onda_propose_trade`, `onda_get_confirmation`. Signing siempre en Onda: `propose` devuelve `signingUrl` a `/confirm/<id>` (deep link que la web carga con la sesión normal) y el cliente solo hace polling.
+- **API tokens por usuario:** endpoints `GET/POST/DELETE /api/v1/settings/mcp-tokens`, scopes cerrados `read:portfolio`/`quote`/`propose` (sin `execute`), secreto mostrado una sola vez, server-side solo SHA-256 hash, vencimiento 90 días (Q-M5). Revocar o vencer expira las confirmations pendientes creadas bajo ese token; `proposedVia {channel, tokenId, clientName, clientVersion}` queda en audit/confirmation y `decidedBy` sigue siendo el `userId` que firma en la web.
+- **Settings UI en la web** (mismo sistema de diseño, sin tocar colores): panel "Agentes externos (MCP)" con lista de tokens (nombre/scopes/created/expiresAt/lastUsedAt), crear con secreto de un solo uso, revocar, frase de descubrimiento honesto de spec 07 §5.6 y endpoint desde `PUBLIC_BASE_URL`.
+- Tests con **cliente MCP real** (SDK client por HTTP contra Fastify): lifecycle de tokens, tools/list, quote persistida→propose→poll, IDOR entre usuarios, scopes, token vencido/revocado y rate limit por token (60/min, quote 10/min, propose 5/min). Env nuevas: `MCP_ENABLED`, `PUBLIC_BASE_URL`.
+
+## [0.3.2] - 2026-11-27
+
+### Fixed
+- Landing screenshots now match the site language. The EN landing no longer shows the app in Spanish ("Confirmá tu compra", "Deslizá para firmar", "Invertís/Recibís"): `site/assets/` now ships real captures per language (`en/` + `es/` — start, confirmation card, receipt) and the EN/ES toggle swaps the images with the copy. No pixel-edited translations; every screenshot is a straight render of the real app.
+
+### Added
+- English display seed in the app (`apps/web/src/i18n.ts`): all UI chrome in `apps/web` (header, auth, portfolio rail, confirmation card, receipt, prompts) renders in English via `?lang=en`, the header ES/EN switch, `localStorage onda-app-lang`, or an English browser locale; number formatting follows the locale. Scope is display strings only — the agent parser/chat still understands es-AR only: chat orders are always composed in Spanish, server agent prose is not machine-translated, and the English UI + landing caption disclose that. This is a UI seed, not English chat support.
+
+
+## [0.3.1] - 2026-11-27
+
+### Changed
+- Landing copy: faster, shorter. Hero is now one idea at display size — "Your own personal broker." / "Tu broker personal." — with the mechanism + gate in a ≤22-word subline, one primary CTA above the fold (`Try the live demo`) and `Read the code` as a quiet text link. Below the fold compressed by ≥50% per section: 3 numbered one-liner steps with smaller screenshots, gate headline + 3 bullets, tighter two-doors table (MCP still `Spec · roadmap — not live`), and a 2-line paper-demo notice. Visible copy went from 645 to 270 words (text-node count on `site/index.html`, EN). Cold-dark terminal system unchanged; no new palette, serif, gradient text, or eyebrow chips.
+
+## [0.3.0] - 2026-11-27
+
+### Added
+- Public landing page in `site/` (static, dependency-free, EN primary + ES toggle): real product screenshots, the confirmation-gate story, an honest paper-demo framing, and the BYOA/MCP door labeled as spec 07 / roadmap (not live). Ready to deploy on Cloudflare Pages (`wrangler.toml`, project `onda`); see `site/README.md`. All CTAs point to the live Azure app.
+
+## [0.2.2] - 2026-11-27
+
+### Changed
+- Decisiones **Q-M1..Q-M5** de [07-onda-mcp.md](docs/specs/07-onda-mcp.md) registradas (Dino, 2026-11-27): auth v1 por API tokens (OAuth 2.1 → fase 1.3), directorios solo tras connects manuales probados + H11 cerrado, dominio propio obligatorio antes del onboarding público de MCP (Azure staging-only para `/mcp`), estado por polling sin push en 1.2, y tokens de agente con vencimiento a los 90 días con `expiresAt` visible y efecto de revocación al vencer. Sin código de producto.
+
+## [0.2.1] - 2026-11-27
+
+### Added
+- Spec [07-onda-mcp.md](docs/specs/07-onda-mcp.md) (fase 1.2, solo especificación): Onda como servidor MCP remoto para agentes externos del usuario (BYOA), con catálogo de 6 tools sin tool de ejecución, auth por API tokens en v1 y firma siempre en la web de Onda.
+
+### Fixed
+- El diagrama de arquitectura y la documentación pública ya no nombran ninguna máquina personal: el componente de firma se identifica como servicio en el host del operador, y se neutralizaron las referencias personales en README (EN/ES), specs y deploy.
+
+## [0.2.0] - 2026-11-27
+
+### Added
+- UI Terminal amable implementada en la web real desde el mockup aprobado: terminal oscura fría, confirmación como objeto de swap de Jupiter con slide-to-sign, layout con thread central, rail de portfolio y strip de precios en vivo.
+- Branding de producto **Onda** — nombre de producto aprobado; reemplaza el wordmark interno "Agente Inversor" en la UI y el título. El repo sigue siendo `agent-trading`.
+- Deploy público en Azure: Container Apps con web + API en el mismo origen, SQLite persistente en Azure Files, `deploy/Dockerfile` y `SERVE_WEB=true` para servir el build web same-origin. Vivo como "Onda — Tu agente inversor" en https://onda.wonderfulsky-b50ff12c.eastus.azurecontainerapps.io/ (resource group `rg-agent-trading-preview`, ~USD 20–30/mes).
+- Flujo agéntico probado en vivo sobre la URL pública: register → wallet paper → depósito → compra paper de SPYx con slide-to-sign → portfolio e historial.
+
+### Changed
+- La dirección de diseño web cambió: la editorial C (PR #5, pulida en PR #6) quedó reemplazada por Terminal amable tras el teardown DIN-12 y se implementó en PR #7. La editorial C queda como antecedente histórico, no como dirección vigente.
+- Documentación sincronizada con la realidad (README raíz bilingüe EN/ES, roadmap, spec 06, `deploy/README.md`): el producto está live, la audiencia de la demo es interna y las decisiones del proyecto quedan registradas.
+- Licencia cambiada de MIT a Apache-2.0 (© 2026 Dino Meschini).
+
+### Notes / todavía no está
+- **Ejecución real apagada:** `EXECUTION_ENABLED=false`. Las compras son paper: quotes, precios, simulación y balances de la agent wallet son reales y en vivo; la acreditación paper es la única capa ficticia.
+- **La firma real vía Phantom MCP sigue corriendo en el host del operador (single-tenant dev host today)** (la session vive ahí); no hay firma desde la API en Azure.
+- **El modo Eve/LLM está apagado sin keys de modelo:** el chat corre con `AGENT_MODE=parser` (parser determinístico). El scaffold de Eve 1.5.0 existe pero no finge un LLM.
+- **SSE decidido pero no implementado:** se eligió SSE sobre polling para el estado en vivo (Q3); es el próximo paso en fase 1.1, hoy no existe en el código.
+- El mockup estático de diseño sigue vivo en https://agenttradingprev6cbfcf.z13.web.core.windows.net/ (solo mockup; no es la app).
+
+## [0.1.0] - 2026-11-27
+
+### Added
+- MVP Track A (paper, sin fondos reales): usuarios (register/login con argon2, cookie httpOnly SameSite=Lax, CSRF en mutaciones, sesión de 8 h), paper wallet por usuario (ledger, sin claves) y wallet real del agente Phantom MCP como sistema view-only (DbjQ…pCcu).
+- Faucet paper auditado (`paper_faucet`, tope 1000 USD), quotes reales de Jupiter en cada pedido (taker = agent wallet, slippage 50 bps backend-owned, hard reject price impact > 3%, warning > 1%), confirmation gate completo (proposed → pending_confirmation vía `/present` → executing con lease → executed/failed, un pendiente por usuario con supersede, TTL único `min(60s, quote 30s)`, idempotencia por `confirmationId`).
+- Simulación real con `simulateTransaction` mainnet: primero la tx de Jupiter con taker = agent wallet (su error se registra tal cual); si falla por fondos, sustitución documentada `paper-substituted` (spec 01) que prueba la misma ruta con un taker fondeado. El monto acreditado es el `outAmount` de la quote persistida, etiquetado "simulado a quote", solo tras simulación OK.
+- Portfolio con posiciones paper valuadas a precios Jupiter en vivo + balances reales on-chain de la agent wallet vía RPC; historial; audit log append-only con hash chain (`decidedBy` = userId autenticado).
+- Chat con parser determinístico (alias SPYx/AAPLx/NVDAx, números es-AR) detrás de `AGENT_MODE=parser|eve`; scaffold Eve 1.5.0 real en `agent/` (instructions espejo + tools finas) sin fingir un LLM.
+- Web mínima en español: registro/login, crear wallet, cargar USDC paper, chat, tarjeta de confirmación con countdown único, portfolio e historial. Todo rotulado "Modo demo paper".
+- Seguridad: ownership 404, IDs UUID, CSRF, rate limits numéricos de spec 05 (20/min chat, 300 quotes/h global), topes paper 25 USD/propuesta y 50 USD/día, registry con boot check contra Jupiter (fail-closed), `EXECUTION_ENABLED=false`.
+
+### Notes
+- Specs: el paquete `docs/specs/**` se cerró contra la review gstack (20/20 hallazgos, PR #3) y el README raíz llegó en PR #2; esta es la primera versión con código de producto.

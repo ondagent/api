@@ -1,0 +1,8 @@
+packages:
+  - apps/*
+allowBuilds:
+  argon2: true
+  bufferutil: true
+  esbuild: true
+  utf-8-validate: true
+  "@reown/appkit": false
