@@ -16,7 +16,8 @@ import (
 // errors, like the Node fixture.
 type FixtureUpstream struct {
 	Upstream
-	OrderFn func(inMint, outMint, amountAtomic, taker string) (*JupiterOrder, error)
+	OrderFn     func(inMint, outMint, amountAtomic, taker string) (*JupiterOrder, error)
+	PlanPriceFn func(mint string) (float64, int, bool)
 }
 
 func NewFixtureUpstream() *FixtureUpstream {
@@ -51,7 +52,13 @@ func (f *FixtureUpstream) roundTrip(req *http.Request) (*http.Response, error) {
 					if mint == USDC.Mint {
 						out = append(out, F(mint, O(F("usdPrice", float64(1)))))
 					} else {
-						out = append(out, F(mint, O(F("usdPrice", 101.25), F("priceChange24h", 2.5))))
+						price, slot, exists := 101.25, 990, true
+						if f.PlanPriceFn != nil {
+							price, slot, exists = f.PlanPriceFn(mint)
+						}
+						if exists {
+							out = append(out, F(mint, O(F("usdPrice", price), F("priceChange24h", 2.5), F("blockId", slot))))
+						}
 					}
 				}
 			}
@@ -101,6 +108,9 @@ func (f *FixtureUpstream) roundTrip(req *http.Request) (*http.Response, error) {
 		obj, _ := parsed.(JObj)
 		id := ObjGet(obj, "id")
 		method, _ := ObjGet(obj, "method").(string)
+		if method == "getSlot" {
+			return jsonResp(200, O(F("jsonrpc", "2.0"), F("id", id), F("result", 1000)))
+		}
 		if method == "simulateTransaction" {
 			return jsonResp(200, O(F("jsonrpc", "2.0"), F("id", id), F("result", O(
 				F("context", O(F("slot", float64(1)))),

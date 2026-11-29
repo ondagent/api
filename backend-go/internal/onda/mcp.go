@@ -362,6 +362,9 @@ func (a *App) mcpTools(auth *TokenAuth, client mcpClientInfo) []mcpTool {
 				if q == nil || q.Str("user_id") != auth.UserID {
 					return nil, makeErr("NOT_FOUND", "Quote no encontrada", 404)
 				}
+				if a.paperPlanEnabled() && q.Str("input_mint") != USDC.Mint {
+					return nil, makeErr("VALIDATION", "Esta herramienta solo propone compras desde USDC.", 422)
+				}
 				tokenForQuote := ByMint(q.Str("output_mint"))
 				symbolForQuote := "SPYx"
 				if tokenForQuote != nil {
@@ -384,7 +387,7 @@ func (a *App) mcpTools(auth *TokenAuth, client mcpClientInfo) []mcpTool {
 				}
 				presentedExpiry := isoMs(NowMs() + ttl)
 				amountInUsd := atomicToFloat(actual.Str("amount_in_atomic"), 6)
-				return O(
+				payload := O(
 					F("mode", "paper"), F("confirmationId", actual.Str("id")), F("status", "proposed"),
 					F("symbol", actual.Str("symbol")), F("amountInUsd", amountInUsd),
 					F("quotedOut", atomicToFloat(actual.Str("quoted_out_atomic"), token.Decimals)),
@@ -396,7 +399,11 @@ func (a *App) mcpTools(auth *TokenAuth, client mcpClientInfo) []mcpTool {
 					F("expiresAt", presentedExpiry),
 					F("signingUrl", a.cfg.PublicBaseURL+"/confirm/"+actual.Str("id")),
 					F("summary", summaryFor(actual.Str("symbol"), amountInUsd, actual.Str("quoted_out_atomic"), actual.Str("min_out_atomic"), token.Decimals, actual.Num("price_impact_pct"))),
-				), nil
+				)
+				if decision := a.planDecision(actual); decision != nil {
+					payload = append(payload, F("planCheck", decision))
+				}
+				return payload, nil
 			}),
 		},
 		{

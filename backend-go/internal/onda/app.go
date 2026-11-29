@@ -24,6 +24,7 @@ type App struct {
 	hub *EventHub
 
 	mu            sync.Mutex
+	paperTradeMu  sync.Mutex
 	rateBuckets   map[string]*rateBucket
 	quotesHour    int
 	quotesReset   int64
@@ -77,6 +78,17 @@ func New(cfg *Config, dbPath string, up *Upstream) (*App, error) {
 		quotesReset: NowMs() + 3600000,
 	}
 	a.hub.app = a
+	if a.paperPlanEnabled() {
+		if a.up.HTTP == nil {
+			bounded := *a.up
+			bounded.HTTP = &http.Client{Timeout: 4 * time.Second}
+			a.up = &bounded
+		}
+		if _, err := a.db.Exec(planSchema); err != nil {
+			a.db.Close()
+			return nil, err
+		}
+	}
 	a.stopTicker = a.startPriceTicker(cfg.SSEPriceTickMs)
 	a.startSweepers()
 	return a, nil
@@ -175,6 +187,11 @@ func (a *App) Handler() http.Handler {
 	register("POST /api/v1/auth/login", a.handleLogin)
 	register("POST /api/v1/auth/logout", a.wrapErr(a.handleLogout))
 	register("GET /api/v1/me", a.wrapErr(a.handleMe))
+	if a.paperPlanEnabled() {
+		register("GET "+planBase, a.wrapErr(a.handlePaperPlan))
+		register("POST "+planBase, a.wrapErr(a.handlePaperPlan))
+		register("GET "+planBase+"/month", a.wrapErr(a.handlePaperPlan))
+	}
 	register("GET /api/v1/settings/mcp-tokens", a.wrapErr(a.handleListSettings))
 	register("POST /api/v1/settings/mcp-tokens", a.wrapErr(a.handleCreateToken))
 	register("DELETE /api/v1/settings/mcp-tokens/{id}", a.wrapErr(a.handleRevokeToken))
@@ -325,7 +342,11 @@ func writeAPIError(w http.ResponseWriter, e error) {
 		if status == 0 {
 			status = 500
 		}
-		writeJSON(w, status, O(F("error", O(F("code", ae.Code), F("message", ae.Msg)))))
+		body := O(F("code", ae.Code), F("message", ae.Msg))
+		if ae.Details != nil {
+			body = append(body, F("details", ae.Details))
+		}
+		writeJSON(w, status, O(F("error", body)))
 		return
 	}
 	writeJSON(w, 500, O(F("error", O(F("code", "INTERNAL"), F("message", errMsg(e))))))
@@ -468,7 +489,11 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 	expires := isoMs(NowMs() + 8*3600000)
 	_, _ = a.db.Exec("INSERT INTO sessions VALUES(?,?,?,?,?)", sid, u.Str("id"), csrfToken, expires, NowIso())
 	setSessionCookie(w, sid, 8*3600)
-	writeJSON(w, 200, O(F("id", u.Str("id")), F("email", u.Str("email")), F("csrfToken", csrfToken)))
+	payload := O(F("id", u.Str("id")), F("email", u.Str("email")), F("csrfToken", csrfToken))
+	if a.paperPlanEnabled() {
+		payload = append(payload, F("paperPlanVersion", 1))
+	}
+	writeJSON(w, 200, payload)
 }
 
 func nz(v any) any {
@@ -510,10 +535,14 @@ func (a *App) handleMe(w http.ResponseWriter, r *http.Request) error {
 	if ctx.hasDemo {
 		demo = O(F("expiresAt", ctx.demoExpiresAt))
 	}
-	writeJSON(w, 200, O(
+	payload := O(
 		F("id", ctx.userID), F("email", ctx.userEmail),
 		F("csrfToken", ctx.csrfToken), F("demo", demo),
-	))
+	)
+	if a.paperPlanEnabled() && !ctx.hasDemo {
+		payload = append(payload, F("paperPlanVersion", 1))
+	}
+	writeJSON(w, 200, payload)
 	return nil
 }
 
@@ -715,6 +744,8 @@ func (a *App) handleCreateWallet(w http.ResponseWriter, r *http.Request) error {
 	if err := csrfCheck(r, ctx); err != nil {
 		return err
 	}
+	unlock := a.lockPaperTrades()
+	defer unlock()
 	row := createPaperWallet(a, ctx.userID)
 	writeJSON(w, 201, O(
 		F("id", row.Str("id")), F("mode", row.Str("mode")), F("provider", row.Str("provider")),
@@ -770,6 +801,8 @@ func (a *App) handleDeposit(w http.ResponseWriter, r *http.Request) error {
 	if err := csrfCheck(r, ctx); err != nil {
 		return err
 	}
+	unlock := a.lockPaperTrades()
+	defer unlock()
 	wallet := a.db.GetRow("SELECT * FROM wallets WHERE id=?", r.PathValue("id"))
 	if wallet == nil || wallet.Str("user_id") != ctx.userID {
 		return makeErr("NOT_FOUND", "Wallet no encontrada", 404)
@@ -1055,6 +1088,18 @@ func (a *App) handleChat(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	}
 	// buy / sell
+	unlock := a.lockPaperTrades()
+	defer unlock()
+	var requestID string
+	if a.paperPlanEnabled() && !ctx.hasDemo {
+		requestID, _ = bodyField(body, "requestId").(string)
+		if !planRequestPattern.MatchString(requestID) {
+			return makeErr("PLAN_REQUEST_ID_REQUIRED", "La propuesta paper necesita un identificador nuevo. Actualizá Onda y volvé a intentar.", 422)
+		}
+		if err := a.checkPlanRequest(ctx.userID, requestID); err != nil {
+			return err
+		}
+	}
 	if wallet == nil {
 		writeJSON(w, 200, O(F("reply", "Creá tu paper wallet primero y cargale USDC paper."), F("mode", "paper")))
 		return nil
@@ -1066,7 +1111,7 @@ func (a *App) handleChat(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	conf, err := a.CreateConfirmation(ctx.userID, wallet.Str("id"), quote.Str("id"), text, intent.Symbol, intent.Kind, nil)
+	conf, err := a.createConfirmation(ctx.userID, wallet.Str("id"), quote.Str("id"), text, intent.Symbol, intent.Kind, nil, requestID)
 	if err != nil {
 		return err
 	}
@@ -1083,18 +1128,22 @@ func (a *App) handleChat(w http.ResponseWriter, r *http.Request) error {
 	if warning != nil {
 		warnText = JSStrValue(warning) + ". "
 	}
+	card := O(
+		F("id", conf.Str("id")), F("status", conf.Str("status")), F("symbol", t.Symbol),
+		F("human", t.Human), F("side", intent.Kind), F("amountUsd", intent.AmountUSD),
+		F("quotedOut", FmtAtomic(quote.Str("quoted_out_atomic"), outDec)),
+		F("minOut", FmtAtomic(quote.Str("min_out_atomic"), outDec)),
+		F("slippageBps", float64(quote.Int("slippage_bps"))),
+		F("priceImpactPct", quote.Num("price_impact_pct")),
+		F("expiresAt", quote.Str("expires_at")), F("mode", "paper"),
+	)
+	if decision := a.planDecision(conf); decision != nil {
+		card = append(card, F("planCheck", decision), F("quoteIn", FmtAtomic(quote.Str("amount_in_atomic"), ByMint(quote.Str("input_mint")).Decimals)))
+	}
 	writeJSON(w, 200, O(
 		F("reply", fmt.Sprintf("%sEstás %s %s USD de %s (%s). Confirmá en la tarjeta para simular a quote.",
 			warnText, verb, JSNumber(intent.AmountUSD), t.Human, t.Symbol)),
-		F("confirmation", O(
-			F("id", conf.Str("id")), F("status", conf.Str("status")), F("symbol", t.Symbol),
-			F("human", t.Human), F("side", intent.Kind), F("amountUsd", intent.AmountUSD),
-			F("quotedOut", FmtAtomic(quote.Str("quoted_out_atomic"), outDec)),
-			F("minOut", FmtAtomic(quote.Str("min_out_atomic"), outDec)),
-			F("slippageBps", float64(quote.Int("slippage_bps"))),
-			F("priceImpactPct", quote.Num("price_impact_pct")),
-			F("expiresAt", quote.Str("expires_at")), F("mode", "paper"),
-		)),
+		F("confirmation", card),
 		F("mode", "paper"),
 	))
 	return nil
@@ -1121,9 +1170,25 @@ func (a *App) handlePresent(w http.ResponseWriter, r *http.Request) error {
 	if err := csrfCheck(r, ctx); err != nil {
 		return err
 	}
+	unlock := a.lockPaperTrades()
+	defer unlock()
 	c, err := a.ownedConfirmation(ctx, r.PathValue("id"))
 	if err != nil {
 		return err
+	}
+	var quoteExpiry time.Time
+	if a.paperPlanEnabled() && !ctx.hasDemo {
+		p, err := a.activePlan(ctx.userID)
+		if err != nil {
+			return err
+		}
+		if p.id != 0 && (c.Str("status") == "proposed" || c.Str("status") == "pending_confirmation") {
+			q := a.db.GetRow("SELECT expires_at FROM quotes WHERE id=? AND user_id=?", c.Str("quote_id"), ctx.userID)
+			if !activeQuote(q) {
+				return makeErr("QUOTE_EXPIRED", "La quote venció. Pedí una cotización nueva.", 409)
+			}
+			quoteExpiry, _ = ParseISO(q.Str("expires_at"))
+		}
 	}
 	if c.Str("status") == "proposed" {
 		a.db.Run("UPDATE confirmations SET status='pending_confirmation', presented_at=? WHERE id=?", NowIso(), c.Str("id"))
@@ -1136,6 +1201,9 @@ func (a *App) handlePresent(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	}
 	exp, _ := a.EffectiveExpiry(c)
+	if deadline, ok := ParseISO(exp); ok && !quoteExpiry.IsZero() && quoteExpiry.Before(deadline) {
+		exp = quoteExpiry.Format("2006-01-02T15:04:05.000Z")
+	}
 	a.db.Run("UPDATE confirmations SET expires_at=? WHERE id=?", exp, c.Str("id"))
 	writeJSON(w, 200, O(F("id", c.Str("id")), F("status", "pending_confirmation"), F("expiresAt", exp)))
 	return nil
@@ -1154,6 +1222,8 @@ func (a *App) handleConfirm(w http.ResponseWriter, r *http.Request) error {
 	if err := csrfCheck(r, ctx); err != nil {
 		return err
 	}
+	unlock := a.lockPaperTrades()
+	defer unlock()
 	c, err := a.ownedConfirmation(ctx, r.PathValue("id"))
 	if err != nil {
 		return err
@@ -1180,7 +1250,21 @@ func (a *App) handleConfirm(w http.ResponseWriter, r *http.Request) error {
 			return makeErr("confirmation_expired", "La cotización venció y la compra no se hizo. ¿Querés que te cotice de nuevo?", 409)
 		}
 	}
-	a.db.Run("UPDATE confirmations SET status='confirmed', decided_at=?, decided_by=? WHERE id=?", NowIso(), ctx.userID, c.Str("id"))
+	if err := a.approvePaperPlan(c); err != nil {
+		return err
+	}
+	if a.paperPlanEnabled() && !ctx.hasDemo {
+		if exp, ok := ParseISO(c.Str("expires_at")); !ok || !time.Now().Before(exp) {
+			return makeErr("confirmation_expired", "La cotización venció y la compra no se hizo. ¿Querés que te cotice de nuevo?", 409)
+		}
+	}
+	n, err := a.db.RunE("UPDATE confirmations SET status='confirmed', decided_at=?, decided_by=? WHERE id=? AND status='pending_confirmation'", NowIso(), ctx.userID, c.Str("id"))
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return makeErr("CONFIRMATION_NOT_PENDING", "La propuesta ya no está pendiente.", 409)
+	}
 	AppendAudit(a.db, strPtr(c.Str("id")), &ctx.userID, "confirmed", O(F("decidedBy", ctx.userID)))
 	a.hub.Confirmation(ctx.userID, a.db.GetRow("SELECT * FROM confirmations WHERE id=?", c.Str("id")))
 	done, err := a.ExecuteConfirmation(c.Str("id"))
@@ -1240,6 +1324,8 @@ func (a *App) handleReject(w http.ResponseWriter, r *http.Request) error {
 	if err := csrfCheck(r, ctx); err != nil {
 		return err
 	}
+	unlock := a.lockPaperTrades()
+	defer unlock()
 	c, err := a.ownedConfirmation(ctx, r.PathValue("id"))
 	if err != nil {
 		return err
@@ -1284,7 +1370,7 @@ func (a *App) handleGetConfirmation(w http.ResponseWriter, r *http.Request) erro
 			proposedVia = parsed
 		}
 	}
-	writeJSON(w, 200, O(
+	payload := O(
 		F("id", c.Str("id")), F("status", c.Str("status")), F("mode", c.Str("mode")),
 		F("symbol", c.Str("symbol")), F("side", c.Str("side")),
 		F("amountUsd", atomicToFloat(c.Str("amount_in_atomic"), 6)),
@@ -1295,7 +1381,17 @@ func (a *App) handleGetConfirmation(w http.ResponseWriter, r *http.Request) erro
 		F("expiresAt", nullableStr(c, "expires_at")),
 		F("txSignature", nil),
 		F("proposedVia", proposedVia),
-	))
+	)
+	if decision := a.planDecision(c); decision != nil {
+		inToken, outToken := ByMint(c.Str("input_mint")), ByMint(c.Str("output_mint"))
+		if inToken != nil && outToken != nil {
+			payload = append(payload, F("planCheck", decision),
+				F("quoteIn", FmtAtomic(c.Str("amount_in_atomic"), inToken.Decimals)),
+				F("quoteOut", FmtAtomic(c.Str("quoted_out_atomic"), outToken.Decimals)),
+				F("quoteMinOut", FmtAtomic(c.Str("min_out_atomic"), outToken.Decimals)))
+		}
+	}
+	writeJSON(w, 200, payload)
 	return nil
 }
 

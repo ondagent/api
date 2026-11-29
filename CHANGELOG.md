@@ -8,6 +8,11 @@
 ### Changed
 - CI suma el job `go` (gofmt, vet y suite offline) en paralelo al job de Node.
 
+## [0.11.0] - 2026-11-29
+
+### Added
+- **Plan paper y actividad mensual (DIN-50, DIN-49):** en un ensayo local con Go, guardá un objetivo mensual de compras y un tope opcional por activo. La web y MCP comprueban el mismo tope antes de crear una propuesta; la firma web vuelve a verificarlo. El informe UTC compara compras conciliadas con la versión del plan vigente en cada fill y distingue las comisiones conocidas de las que no se registraron. `PAPER_PLAN_ENABLED=false` por defecto; sin cambio de despliegue ni de ejecución real.
+
 ## [0.10.2] - 2026-11-29
 
 ### Fixed

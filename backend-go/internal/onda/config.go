@@ -26,6 +26,7 @@ type Config struct {
 	PaperFaucetCapUSD    float64
 	PaperPerProposalUSD  float64
 	PaperDailyCapUSD     float64
+	PaperPlanEnabled     bool
 	MCPEnabled           bool
 	MCPOAuthEnabled      bool
 	MCPOAuthRegisterHour int
@@ -97,6 +98,7 @@ func DefaultConfig() *Config {
 		PaperFaucetCapUSD:    numEnv("PAPER_FAUCET_CAP_USD", 1000),
 		PaperPerProposalUSD:  numEnv("PAPER_PER_PROPOSAL_CAP_USD", 25),
 		PaperDailyCapUSD:     numEnv("PAPER_DAILY_CAP_USD", 50),
+		PaperPlanEnabled:     os.Getenv("PAPER_PLAN_ENABLED") == "true",
 		MCPEnabled:           os.Getenv("MCP_ENABLED") == "true",
 		MCPOAuthEnabled:      os.Getenv("MCP_OAUTH_ENABLED") == "true",
 		MCPOAuthRegisterHour: int(numEnv("MCP_OAUTH_REGISTER_PER_HOUR", 10)),

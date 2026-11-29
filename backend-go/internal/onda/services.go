@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 )
 
 // services.go ports services.ts: paper ledger math, quote creation, the
@@ -165,6 +166,9 @@ func (a *App) CreateQuote(userID, walletID, symbol string, amountUsd float64, si
 	if err != nil {
 		return nil, nil, err
 	}
+	if a.paperPlanEnabled() && (order.InAmount != amountAtomic || order.InputMint != inMint || order.OutputMint != outMint) {
+		return nil, nil, makeErr("PLAN_DATA_UNAVAILABLE", "La cotización no coincide con la operación solicitada.", 422)
+	}
 	impactF, _ := parseJSFloat(order.PriceImpactPct)
 	impact := math.Abs(impactF)
 	if impact > 3 {
@@ -229,9 +233,26 @@ func (a *App) supersedePending(userID string, exceptID *string) {
 // CreateConfirmation ports createConfirmation: dedupe by quote, ownership,
 // consumed/expired checks, supersede others, chain hash over ordered JSON.
 func (a *App) CreateConfirmation(userID, walletID, quoteID, rawIntent, symbol, side string, proposedVia JObj) (*Row, error) {
+	unlock := a.lockPaperTrades()
+	defer unlock()
+	return a.createConfirmation(userID, walletID, quoteID, rawIntent, symbol, side, proposedVia, "")
+}
+
+func (a *App) createConfirmation(userID, walletID, quoteID, rawIntent, symbol, side string, proposedVia JObj, requestID string) (*Row, error) {
 	if existing := a.db.GetRow("SELECT * FROM confirmations WHERE quote_id=?", quoteID); existing != nil {
 		if existing.Str("user_id") != userID {
 			return nil, makeErr("QUOTE_NOT_OWNED", "Quote ajena", 404)
+		}
+		if a.paperPlanEnabled() {
+			if status := existing.Str("status"); status != "proposed" && status != "pending_confirmation" {
+				return nil, makeErr("QUOTE_CONSUMED", "La quote ya tiene una confirmación cerrada.", 409)
+			}
+			if !activeQuote(a.db.GetRow("SELECT expires_at FROM quotes WHERE id=?", quoteID)) {
+				return nil, makeErr("QUOTE_EXPIRED", "La quote venció. Pedí una cotización nueva.", 409)
+			}
+			if err := a.approvePaperPlan(existing); err != nil {
+				return nil, err
+			}
 		}
 		return existing, nil
 	}
@@ -245,7 +266,25 @@ func (a *App) CreateConfirmation(userID, walletID, quoteID, rawIntent, symbol, s
 	if exp, ok := ParseISO(q.Str("expires_at")); ok && exp.UnixMilli() < NowMs() {
 		return nil, makeErr("QUOTE_EXPIRED", "La quote venció", 409)
 	}
-	a.supersedePending(userID, nil)
+	guarded := a.paperPlanEnabled()
+	var plan planRevision
+	var decision any
+	if guarded {
+		var err error
+		plan, err = a.activePlan(userID)
+		if err != nil {
+			return nil, err
+		}
+		if plan.id != 0 {
+			check, err := a.paperPlanCheck(userID, walletID, symbol, side, q, plan)
+			if err != nil {
+				return nil, err
+			}
+			decision = string(MarshalJS(check))
+		}
+	} else {
+		a.supersedePending(userID, nil)
+	}
 	cID := ID()
 	created := NowIso()
 	var prev string
@@ -266,7 +305,34 @@ func (a *App) CreateConfirmation(userID, walletID, quoteID, rawIntent, symbol, s
 	if proposedVia != nil {
 		pv = string(MarshalJS(proposedVia))
 	}
-	_, err := a.db.Exec("INSERT INTO confirmations(id,user_id,wallet_id,quote_id,mode,status,raw_intent,llm_summary,input_mint,output_mint,symbol,side,amount_in_atomic,quoted_out_atomic,min_out_atomic,slippage_bps,price_impact_pct,error_code,prev_hash,record_hash,lease_expires_at,created_at,presented_at,decided_at,decided_by,executed_at,expires_at,proposed_via) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+	exec := a.db.Exec
+	var superseded *Row
+	commit := func() error { return nil }
+	if guarded {
+		superseded = a.db.GetRow("SELECT id FROM confirmations WHERE user_id=? AND status IN ('proposed','pending_confirmation')", userID)
+		tx, err := a.db.Begin()
+		if err != nil {
+			return nil, err
+		}
+		defer tx.Rollback()
+		exec = tx.Exec
+		commit = tx.Commit
+		if superseded != nil {
+			if _, err := exec("UPDATE confirmations SET status='superseded' WHERE id=? AND status IN ('proposed','pending_confirmation')", superseded.Str("id")); err != nil {
+				return nil, err
+			}
+		}
+		if plan.id != 0 || requestID != "" {
+			var key any
+			if requestID != "" {
+				key = requestID
+			}
+			if _, err := exec("INSERT INTO paper_plan_proposals VALUES(?,?,?,?,?)", cID, userID, key, plan.id, decision); err != nil {
+				return nil, err
+			}
+		}
+	}
+	_, err := exec("INSERT INTO confirmations(id,user_id,wallet_id,quote_id,mode,status,raw_intent,llm_summary,input_mint,output_mint,symbol,side,amount_in_atomic,quoted_out_atomic,min_out_atomic,slippage_bps,price_impact_pct,error_code,prev_hash,record_hash,lease_expires_at,created_at,presented_at,decided_at,decided_by,executed_at,expires_at,proposed_via) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
 		cID, userID, walletID, quoteID, "paper", "proposed", rawIntent, summary,
 		q.Str("input_mint"), q.Str("output_mint"), symbol, side,
 		q.Str("amount_in_atomic"), q.Str("quoted_out_atomic"), q.Str("min_out_atomic"),
@@ -275,7 +341,17 @@ func (a *App) CreateConfirmation(userID, walletID, quoteID, rawIntent, symbol, s
 	if err != nil {
 		return nil, err
 	}
-	a.db.Run("UPDATE quotes SET consumed_at=? WHERE id=?", created, quoteID)
+	if _, err := exec("UPDATE quotes SET consumed_at=? WHERE id=?", created, quoteID); err != nil {
+		return nil, err
+	}
+	if err := commit(); err != nil {
+		return nil, err
+	}
+	if superseded != nil {
+		rid := superseded.Str("id")
+		AppendAudit(a.db, &rid, &userID, "superseded", O())
+		a.hub.Confirmation(userID, a.db.GetRow("SELECT * FROM confirmations WHERE id=?", rid))
+	}
 	payload := O(F("quoteId", quoteID), F("symbol", symbol), F("side", side))
 	if proposedVia != nil {
 		payload = append(payload, F("proposedVia", proposedVia))
@@ -306,6 +382,8 @@ func (a *App) EffectiveExpiry(c *Row) (string, bool) {
 }
 
 func (a *App) ExpireStaleConfirmations(now int64) int {
+	unlock := a.lockPaperTrades()
+	defer unlock()
 	if now == 0 {
 		now = NowMs()
 	}
@@ -391,27 +469,36 @@ func (a *App) ExecuteConfirmation(confirmationID string) (*Row, error) {
 		creditedSim = proofSim
 		simMode = "paper-substituted"
 	}
-	tokenOut := ByMint(c.Str("output_mint"))
-	_ = tokenOut
 	ts := NowIso()
+	if a.paperPlanEnabled() {
+		ts = time.Now().UTC().Format(planTimeLayout)
+		if a.planDecision(c) != nil && !activeQuote(q) {
+			return fail("QUOTE_EXPIRED", "La quote venció antes de acreditar el saldo paper", simJSONOf(creditedSim), simMode)
+		}
+	}
+	tx, err := a.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
 	if c.Str("side") == "sell" {
-		_, err := a.db.Exec("INSERT INTO paper_ledger VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+		_, err := tx.Exec("INSERT INTO paper_ledger VALUES(?,?,?,?,?,?,?,?,?,?,?)",
 			ID(), uid, c.Str("wallet_id"), "paper_sell_debit", c.Str("symbol"), c.Str("input_mint"), "-"+c.Str("amount_in_atomic"), nil, cid+":debit", reqIDOf(q), ts)
 		if err != nil {
 			return nil, err
 		}
-		_, err = a.db.Exec("INSERT INTO paper_ledger(id,user_id,wallet_id,kind,symbol,mint,amount_atomic,amount_usd,confirmation_id,simulation_ref,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+		_, err = tx.Exec("INSERT INTO paper_ledger(id,user_id,wallet_id,kind,symbol,mint,amount_atomic,amount_usd,confirmation_id,simulation_ref,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
 			ID(), uid, c.Str("wallet_id"), "paper_sell_credit", "USDC", USDC.Mint, c.Str("quoted_out_atomic"), atomicToFloat(c.Str("quoted_out_atomic"), 6), cid, reqIDOf(q), ts)
 		if err != nil {
 			return nil, err
 		}
 	} else {
-		_, err := a.db.Exec("INSERT INTO paper_ledger VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+		_, err := tx.Exec("INSERT INTO paper_ledger VALUES(?,?,?,?,?,?,?,?,?,?,?)",
 			ID(), uid, c.Str("wallet_id"), "paper_buy_debit", "USDC", USDC.Mint, c.Str("amount_in_atomic"), atomicToFloat(c.Str("amount_in_atomic"), 6), cid+":debit", reqIDOf(q), ts)
 		if err != nil {
 			return nil, err
 		}
-		_, err = a.db.Exec("INSERT INTO paper_ledger(id,user_id,wallet_id,kind,symbol,mint,amount_atomic,amount_usd,confirmation_id,simulation_ref,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+		_, err = tx.Exec("INSERT INTO paper_ledger(id,user_id,wallet_id,kind,symbol,mint,amount_atomic,amount_usd,confirmation_id,simulation_ref,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
 			ID(), uid, c.Str("wallet_id"), "paper_buy_credit", c.Str("symbol"), c.Str("output_mint"), c.Str("quoted_out_atomic"), nil, cid, reqIDOf(q), ts)
 		if err != nil {
 			return nil, err
@@ -420,10 +507,19 @@ func (a *App) ExecuteConfirmation(confirmationID string) (*Row, error) {
 	simJSON := string(MarshalJS(O(
 		F("err", creditedSim.Err), F("logsTail", tailStrings(creditedSim.Logs, 6)), F("agentWalletErr", agentSim.Err),
 	)))
-	_, _ = a.db.Exec("INSERT INTO executions VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-		ID(), orderRowID, "paper", nil, slotVal(creditedSim), nil, c.Str("quoted_out_atomic"), nil, simJSON, simMode, ts)
-	a.db.Run("UPDATE orders SET status='confirmed' WHERE id=?", orderRowID)
-	a.db.Run("UPDATE confirmations SET status='executed', executed_at=? WHERE id=?", ts, cid)
+	if _, err := tx.Exec("INSERT INTO executions VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+		ID(), orderRowID, "paper", nil, slotVal(creditedSim), nil, c.Str("quoted_out_atomic"), nil, simJSON, simMode, ts); err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec("UPDATE orders SET status='confirmed' WHERE id=?", orderRowID); err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec("UPDATE confirmations SET status='executed', executed_at=? WHERE id=?", ts, cid); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
 	AppendAudit(a.db, &cid, &uid, "executed", O(F("simulationMode", simMode), F("creditedAtomic", c.Str("quoted_out_atomic"))))
 	executed := a.db.GetRow("SELECT * FROM confirmations WHERE id=?", cid)
 	a.hub.Confirmation(uid, executed)

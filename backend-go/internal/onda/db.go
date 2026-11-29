@@ -28,9 +28,10 @@ type DB struct {
 }
 
 type ApiError struct {
-	Code   string
-	Msg    string
-	Status int
+	Code    string
+	Msg     string
+	Status  int
+	Details JObj
 }
 
 func (e *ApiError) Error() string { return e.Msg }

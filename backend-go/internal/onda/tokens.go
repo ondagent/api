@@ -177,7 +177,9 @@ func (a *App) ExpirePendingForToken(tokenID, userID, reason string) int {
 			continue
 		}
 		cid := r.Str("id")
-		a.db.Run("UPDATE confirmations SET status='expired' WHERE id=?", cid)
+		if a.db.Run("UPDATE confirmations SET status='expired' WHERE id=? AND status IN ('proposed','pending_confirmation')", cid) != 1 {
+			continue
+		}
 		AppendAudit(a.db, &cid, &userID, "expired", O(
 			F("reason", "mcp_token_"+reason), F("tokenId", tokenID), F("decidedBy", userID),
 		))

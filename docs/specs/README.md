@@ -18,6 +18,7 @@ La demo prueba una sola tesis: un LLM puede operar una wallet de forma útil si 
 | [05-backend-api.md](05-backend-api.md) | Contrato HTTP, modelo de datos y auth |
 | [06-roadmap-risks.md](06-roadmap-risks.md) | Fases 0–3, riesgos y preguntas abiertas para el titular del proyecto |
 | [07-onda-mcp.md](07-onda-mcp.md) | Onda MCP (fase 1.2): BYOA — agentes externos (ChatGPT/Claude/Cursor) vía MCP remoto, firma siempre en Onda |
+| [08-paper-plan.md](08-paper-plan.md) | Plan paper versionado, control de concentración y conciliación mensual (DIN-50, ensayo Go) |
 
 ## Alcance
 
