@@ -8,6 +8,11 @@
 ### Changed
 - CI suma el job `go` (gofmt, vet y suite offline) en paralelo al job de Node.
 
+## [0.13.1] - 2026-11-29
+
+### Added
+- **Desarrollo local de la web contra la API pública (DIN-54):** `apps/web/vite.config.ts` proxea `/api`, `/mcp`, `/oauth`, `/.well-known` y `/health` al origen público (`ONDA_API_TARGET`, sobreescribible), así que un frontend local funciona sin CORS y sin backend. La cookie de sesión (`localhost`, `Path=/`, `HttpOnly`, `SameSite=Lax`, sin `Secure`) sobrevive al proxy sin cambios. Nueva guía probada de punta a punta en [`docs/dev-setup.md`](docs/dev-setup.md), con el camino local en Go (`PAPER_PLAN_ENABLED=true`, `EXECUTION_ENABLED=false`) y los límites de ensayar contra producción.
+
 ## [0.13.0] - 2026-11-29
 
 ### Added
