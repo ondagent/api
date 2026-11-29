@@ -18,6 +18,32 @@ Para cada revisión que estuvo vigente se compara lo gastado en su activo objeti
 
 Se suman por separado el USDC debitado por compras, el USDC acreditado por ventas y las comisiones **registradas** (`fee_lamports`, expresadas en SOL en web, sin inventar una conversión USD). Si falta una comisión o la conciliación es incompleta, el costo total es desconocido. Un subtotal conocido no se muestra como total. El simulador paper actual no escribe comisiones por defecto.
 
+## Pantalla de plan (DIN-51)
+
+La web sirve la misma capacidad en una ruta propia, sin pasar por el chat: `/plan`. La barra lateral lleva ahí con "Plan y actividad mensual"; desde el chat no se abre ningún modal. La ruta existe en cualquier servidor, pero solo renderiza la pantalla real cuando `/api/v1/me` o el login devuelven `paperPlanVersion: 1`. Con Node, o con el flag apagado, muestra un aviso de que esa versión no incluye el plan y no llama ninguna ruta de `/paper-plan`.
+
+- **Resumen:** objetivo, activo, tope (o "sin tope"), vigencia UTC y número de revisión del usuario. El número es ordinal por usuario, no el id interno de la fila.
+- **Alta y edición:** el mismo formulario hace las dos cosas. Importe y porcentaje aceptan coma o punto decimal en la UI y se envían con punto. El activo objetivo y el activo con tope se eligen de la lista del registry.
+- **Historial:** tabla con la vigencia UTC de cada revisión, objetivo, tope y la marca de la revisión actual, más la regla de que los objetivos no se prorratean ni se suman.
+- **Informe:** el mismo `GET /month` de la fase 1, con selector mes+año (`input type=month` no se puede tipear en Chromium con locale es, así que son dos controles explícitos). Conserva el estado "desconocido" cuando falta alguna comisión y no presenta la actividad como rentabilidad.
+- **Errores en lenguaje llano:** `PLAN_CHANGED`, `PLAN_DATA_UNAVAILABLE`, `PLAN_EDIT_CONFLICT`, `PLAN_INVALID`, `PLAN_MONTH_INVALID` y `PLAN_CAP_EXCEEDED` se traducen ES/EN antes de mostrarse. Un usuario en inglés nunca ve el mensaje crudo en español del servidor; si no hay traducción, recibe una frase genérica.
+
+### Escrituras idempotentes y nuevo endpoint
+
+- `POST /api/v1/paper-plan` acepta `requestId` opcional (20 a 80 caracteres de `[A-Za-z0-9_-]`). La pantalla genera uno por intento, lo reutiliza si la respuesta se pierde y lo descarta al confirmarse el guardado. El servidor guarda `(user_id, request_id) → revision_id` en `paper_plan_requests` dentro de la misma transacción que la revisión, así que un reintento devuelve la misma revisión en lugar de duplicarla o de responder 409.
+- El replay solo se sirve si esa revisión sigue siendo la actual: si el plan ya avanzó, el reintento responde 409 `PLAN_EDIT_CONFLICT` en vez de resucitar un plan viejo como si se hubiera guardado.
+- `GET /api/v1/paper-plan/revisions` devuelve hasta 50 revisiones propias, de la más nueva a la más vieja, con `current` en la primera. Auth por sesión, alcance por usuario, sin parámetros de otro usuario.
+
+### Migración de tablas en un volumen SMB
+
+Las tablas del plan se crean solo al arrancar con `PAPER_PLAN_ENABLED=true`, nunca con el flag apagado: `paper_plan_revisions`, `paper_plan_proposals` y `paper_plan_requests`, más los índices `paper_plan_user_history`, `paper_ledger_user_month` y `paper_plan_execution_order`. Qué pasa exactamente la primera vez que se prende, sobre el volumen compartido de Container Apps:
+
+1. El arranque ejecuta el bloque DDL completo con `CREATE ... IF NOT EXISTS`, dentro del mismo proceso que ya abrió la base con `busy_timeout` y `SQLITE_BOOT_BUDGET_MS`.
+2. Cada sentencia es su propia escritura. Si el volumen rechaza la escritura porque otro proceso mantiene el lock (el caso conocido de Azure Files con SQLite, DIN-30), se reintenta con espera creciente hasta agotar el presupuesto de arranque. Agotado el presupuesto, el proceso **no arranca**: falla cerrado con `Database busy ...`, en vez de servir con las tablas a medio crear.
+3. Si el proceso muere a mitad del bloque, las sentencias ya aplicadas quedan y la siguiente ejecución completa el resto, porque todas son idempotentes.
+4. La sentencia más costosa es el índice sobre `paper_ledger(user_id, created_at)`: recorre el ledger existente. Con un ledger grande, ese primer arranque hace más E/S que los demás.
+5. Todo esto está verificado **solo** contra SQLite en memoria y archivos locales en la suite y el ensayo. Sobre un volumen SMB real, con el archivo tomado por otra revisión, no se probó. Antes de prender el flag en un despliegue: ensayar con una copia del volumen, una sola revisión activa y el cambio de revisiones ordenado de siempre (desactivar la vieja antes de activar la nueva).
+
 ## Ensayo local con fixtures
 
 ```sh
@@ -30,6 +56,6 @@ SERVE_WEB=true WEB_DIST="$WEB_DIST" PAPER_PLAN_ENABLED=true \
   go test ./internal/onda -run '^TestPaperPlanBrowserHost$' -v -timeout 0
 ```
 
-En `http://127.0.0.1:18772` creá una cuenta sintética, creá la paper wallet y cargá 100 USDC paper. En **Plan y actividad mensual**, guardá un objetivo de 10 USD en SPYx y un tope de 10% para SPYx. Pedí 15 USD de SPYx (bloqueado) y luego 5 USD (permitido). Deslizá para confirmar; el recibo y el informe deben mostrar una compra paper de 5 USD con comisión desconocida. El proceso de ensayo usa SQLite en memoria y fixtures para quotes, precios, slots y simulaciones; no consulta proveedores reales. Cortalo con Ctrl+C. Con el flag apagado, repetí login: ni el panel ni las rutas se habilitan.
+En `http://127.0.0.1:18772` creá una cuenta sintética, creá la paper wallet y cargá 100 USDC paper. Abrí **Plan y actividad mensual** (va a `/plan`), guardá un objetivo de 10 USD en SPYx con tope de 18% y editá el objetivo a 20 USD: el historial debe mostrar dos revisiones con su vigencia UTC. Pedí 24 USD de SPYx (bloqueado por el tope) y luego 5 USD (permitido). Deslizá para confirmar; el recibo y el informe de `/plan` deben mostrar la compra paper con comisión desconocida. El proceso de ensayo usa SQLite en memoria y fixtures para quotes, precios, slots y simulaciones; no consulta proveedores reales. Cortalo con Ctrl+C. Con el flag apagado, repetí login: ni el panel ni las rutas se habilitan.
 
 Próximo paso de MCP: diseñar un scope nuevo `read:paper-plan` con consentimiento explícito (no ampliar `read:portfolio` en tokens existentes), agregar una tool versionada de solo lectura detrás de un opt-in y comprobar compatibilidad con el listado actual de siete tools.

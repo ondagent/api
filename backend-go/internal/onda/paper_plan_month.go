@@ -50,7 +50,7 @@ func (a *App) handlePlanMonth(w http.ResponseWriter, r *http.Request, userID str
 	var segments []*monthSegment
 	for rows.Next() {
 		s := &monthSegment{}
-		if err := s.scan(rows); err != nil {
+		if err := rows.Scan(&s.id, &s.effective, &s.target, &s.cents, &s.cap, &s.capBps); err != nil {
 			rows.Close()
 			return err
 		}

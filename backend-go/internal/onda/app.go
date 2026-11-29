@@ -84,7 +84,7 @@ func New(cfg *Config, dbPath string, up *Upstream) (*App, error) {
 			bounded.HTTP = &http.Client{Timeout: 4 * time.Second}
 			a.up = &bounded
 		}
-		if _, err := a.db.Exec(planSchema); err != nil {
+		if err := a.initPlanSchema(); err != nil {
 			a.db.Close()
 			return nil, err
 		}
@@ -191,6 +191,7 @@ func (a *App) Handler() http.Handler {
 		register("GET "+planBase, a.wrapErr(a.handlePaperPlan))
 		register("POST "+planBase, a.wrapErr(a.handlePaperPlan))
 		register("GET "+planBase+"/month", a.wrapErr(a.handlePaperPlan))
+		register("GET "+planBase+"/revisions", a.wrapErr(a.handlePaperPlan))
 	}
 	register("GET /api/v1/settings/mcp-tokens", a.wrapErr(a.handleListSettings))
 	register("POST /api/v1/settings/mcp-tokens", a.wrapErr(a.handleCreateToken))

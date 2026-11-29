@@ -8,6 +8,11 @@
 ### Changed
 - CI suma el job `go` (gofmt, vet y suite offline) en paralelo al job de Node.
 
+## [0.12.0] - 2026-11-29
+
+### Added
+- **Pantalla de plan en la web (DIN-51, DIN-49):** `/plan` muestra el plan vigente, permite crearlo y editarlo sin pasar por el chat, lista el historial de revisiones con su vigencia UTC y renderiza el informe mensual del ledger, todo en ES/EN. Solo aparece con `paperPlanVersion: 1`; con Node muestra un aviso y no llama ninguna ruta. Las escrituras llevan `requestId` y el servidor las deduplica (nuevo `GET /api/v1/paper-plan/revisions`), y los códigos `PLAN_CHANGED` y `PLAN_DATA_UNAVAILABLE` se traducen en la UI. Las tablas del plan se crean al arrancar con reintentos dentro del presupuesto de boot y el proceso falla cerrado si el volumen sigue tomado. Sin despliegue; `PAPER_PLAN_ENABLED=false` por defecto.
+
 ## [0.11.0] - 2026-11-29
 
 ### Added

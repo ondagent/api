@@ -8,6 +8,7 @@ import (
 	"math"
 	"math/big"
 	"net/http"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -30,7 +31,39 @@ CREATE TABLE IF NOT EXISTS paper_plan_proposals (
 );
 CREATE INDEX IF NOT EXISTS paper_ledger_user_month ON paper_ledger(user_id, created_at);
 CREATE INDEX IF NOT EXISTS paper_plan_execution_order ON executions(order_id);
+CREATE TABLE IF NOT EXISTS paper_plan_requests (
+  id INTEGER PRIMARY KEY, user_id TEXT NOT NULL, request_id TEXT NOT NULL,
+  revision_id INTEGER NOT NULL, created_at TEXT NOT NULL, UNIQUE(user_id, request_id)
+);
 `
+
+// initPlanSchema creates the plan tables once per boot. The statements are
+// plain DDL writes, so on a shared volume they can meet the same held-lock
+// condition OpenDb already budgets for: retry inside that budget and fail the
+// boot closed rather than serving a process without its tables.
+func (a *App) initPlanSchema() error {
+	started := NowMs()
+	budget := a.cfg.SQLiteBootBudgetMs
+	for attempt := 1; ; attempt++ {
+		_, err := a.db.Exec(planSchema)
+		if err == nil {
+			return nil
+		}
+		if !isBusy(err) {
+			return err
+		}
+		elapsed := NowMs() - started
+		if elapsed >= budget {
+			return &DbBusyError{msg: fmt.Sprintf("Plan schema could not be created: the database stayed locked beyond the %dms boot retry budget (busy_timeout=%dms per attempt).", budget, a.cfg.SQLiteBusyTimeoutMs)}
+		}
+		pause := time.Duration(min(250*attempt, 2000)) * time.Millisecond
+		if remain := time.Duration(budget-elapsed) * time.Millisecond; pause > remain {
+			pause = remain
+		}
+		fmt.Fprintf(os.Stderr, "[db] plan schema busy (attempt %d, elapsed %dms); retrying in %dms\n", attempt, elapsed, pause.Milliseconds())
+		time.Sleep(pause)
+	}
+}
 
 type planRevision struct {
 	id, cents, capBps      int64
@@ -46,18 +79,19 @@ func (p planRevision) json() JObj {
 		F("monthlyUsd", big.NewRat(p.cents, 100).FloatString(2)), F("cap", cap))
 }
 
-const planColumns = "id,effective_at,target_symbol,monthly_cents,COALESCE(cap_symbol,''),COALESCE(cap_bps,0)"
+const planColumns = "id,effective_at,target_symbol,monthly_cents,COALESCE(cap_symbol,'') AS cap_symbol,COALESCE(cap_bps,0) AS cap_bps"
 
-func (p *planRevision) scan(row interface{ Scan(...any) error }) error {
-	return row.Scan(&p.id, &p.effective, &p.target, &p.cents, &p.cap, &p.capBps)
+func planFromRow(r *Row) planRevision {
+	if r == nil {
+		return planRevision{}
+	}
+	return planRevision{id: r.Int("id"), effective: r.Str("effective_at"), target: r.Str("target_symbol"),
+		cents: r.Int("monthly_cents"), cap: r.Str("cap_symbol"), capBps: r.Int("cap_bps")}
 }
 
 func (a *App) activePlan(userID string) (p planRevision, err error) {
-	err = p.scan(a.db.QueryRow("SELECT "+planColumns+" FROM paper_plan_revisions WHERE user_id=? ORDER BY id DESC LIMIT 1", userID))
-	if errors.Is(err, sql.ErrNoRows) {
-		err = nil
-	}
-	return
+	p = planFromRow(a.db.GetRow("SELECT "+planColumns+" FROM paper_plan_revisions WHERE user_id=? ORDER BY id DESC LIMIT 1", userID))
+	return p, nil
 }
 
 func (a *App) paperPlanEnabled() bool {
@@ -86,6 +120,15 @@ func (a *App) handlePaperPlan(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Cache-Control", "no-store")
 	if r.Method == http.MethodGet && r.URL.Path == planBase+"/month" {
 		return a.handlePlanMonth(w, r, ctx.userID)
+	}
+	if r.Method == http.MethodGet && r.URL.Path == planBase+"/revisions" {
+		rows := a.db.AllRows("SELECT "+planColumns+" FROM paper_plan_revisions WHERE user_id=? ORDER BY id DESC LIMIT 50", ctx.userID)
+		items := make([]any, 0, len(rows))
+		for i, row := range rows {
+			items = append(items, append(planFromRow(row).json(), F("current", i == 0)))
+		}
+		writeJSON(w, 200, O(F("mode", "paper"), F("items", items)))
+		return nil
 	}
 	unlock := a.lockPaperTrades()
 	defer unlock()
@@ -137,23 +180,74 @@ func (a *App) handlePaperPlan(w http.ResponseWriter, r *http.Request) error {
 		capSymbol, capBps = symbol, int64(bps)
 	}
 	effective := time.Now().UTC().Format(planTimeLayout)
-	result, err := a.db.Exec(`INSERT INTO paper_plan_revisions(user_id,effective_at,target_symbol,monthly_cents,cap_symbol,cap_bps)
-		SELECT ?,?,?,?,?,? WHERE COALESCE((SELECT MAX(id) FROM paper_plan_revisions WHERE user_id=?),0)=?`,
-		ctx.userID, effective, target, cents.Num().Int64(), capSymbol, capBps, ctx.userID, int64(expected))
-	if err != nil {
-		return err
+	requestID, _ := bodyField(body, "requestId").(string)
+	if requestID != "" && !planRequestPattern.MatchString(requestID) {
+		return invalid
 	}
-	if n, err := result.RowsAffected(); err != nil {
-		return err
-	} else if n != 1 {
-		return makeErr("PLAN_EDIT_CONFLICT", "El plan cambió. Volvé a abrirlo antes de guardar.", 409)
-	}
-	p, err = a.activePlan(ctx.userID)
+	p, err = a.savePlan(ctx.userID, target, effective, cents.Num().Int64(), capSymbol, capBps, int64(expected), requestID)
 	if err != nil {
 		return err
 	}
 	writeJSON(w, 200, O(F("mode", "paper"), F("plan", p.json())))
 	return nil
+}
+
+func (a *App) savePlan(userID, target, effective string, cents int64, capSymbol, capBps any, expected int64, requestID string) (planRevision, error) {
+	replay := func() (planRevision, bool, error) {
+		if requestID == "" {
+			return planRevision{}, false, nil
+		}
+		var id int64
+		err := a.db.QueryRow("SELECT revision_id FROM paper_plan_requests WHERE user_id=? AND request_id=?", userID, requestID).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return planRevision{}, false, nil
+		}
+		if err != nil {
+			return planRevision{}, false, err
+		}
+		p := planRevision{}
+		p = planFromRow(a.db.GetRow("SELECT "+planColumns+" FROM paper_plan_revisions WHERE id=? AND user_id=?", id, userID))
+		current, err := a.activePlan(userID)
+		if err != nil {
+			return planRevision{}, false, err
+		}
+		if p.id == 0 || p.id != current.id {
+			return planRevision{}, false, makeErr("PLAN_EDIT_CONFLICT", "El plan cambió. Volvé a abrirlo antes de guardar.", 409)
+		}
+		return p, true, nil
+	}
+	if p, ok, err := replay(); ok || err != nil {
+		return p, err
+	}
+	tx, err := a.db.Begin()
+	if err != nil {
+		return planRevision{}, err
+	}
+	defer tx.Rollback()
+	res, err := tx.Exec(`INSERT INTO paper_plan_revisions(user_id,effective_at,target_symbol,monthly_cents,cap_symbol,cap_bps)
+		SELECT ?,?,?,?,?,? WHERE COALESCE((SELECT MAX(id) FROM paper_plan_revisions WHERE user_id=?),0)=?`,
+		userID, effective, target, cents, capSymbol, capBps, userID, expected)
+	if err != nil {
+		return planRevision{}, err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return planRevision{}, err
+	} else if n != 1 {
+		return planRevision{}, makeErr("PLAN_EDIT_CONFLICT", "El plan cambió. Volvé a abrirlo antes de guardar.", 409)
+	}
+	revision, err := res.LastInsertId()
+	if err != nil {
+		return planRevision{}, err
+	}
+	if requestID != "" {
+		if _, err := tx.Exec("INSERT INTO paper_plan_requests(user_id,request_id,revision_id,created_at) VALUES(?,?,?,?)", userID, requestID, revision, effective); err != nil {
+			return planRevision{}, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return planRevision{}, err
+	}
+	return planFromRow(a.db.GetRow("SELECT "+planColumns+" FROM paper_plan_revisions WHERE id=? AND user_id=?", revision, userID)), nil
 }
 
 func positiveAtomic(s string) (*big.Int, bool) {

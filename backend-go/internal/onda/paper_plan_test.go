@@ -331,6 +331,61 @@ func TestPaperPlanExactDenominatorAndSell(t *testing.T) {
 	}
 }
 
+func TestPaperPlanScreenEndpoints(t *testing.T) {
+	app, s := newPlanApp(t, NewFixtureUpstream())
+	u := mkUser(t, s, "screen@example.test")
+	other := mkUser(t, s, "screen-other@example.test")
+	post := func(revision int, cents string, requestId string) (int, JObj) {
+		body := O(F("expectedRevision", revision), F("monthlyUsd", cents), F("targetSymbol", "SPYx"), F("cap", nil))
+		if requestId != "" {
+			body = append(body, F("requestId", requestId))
+		}
+		st, raw := doJSON(t, s, "POST", planBase, string(MarshalJS(body)), u.headers())
+		return st, mustParse(t, raw)
+	}
+	const first = "paper-plan-screen-request-0001"
+	st, created := post(0, "10.30", first)
+	if st != 200 {
+		t.Fatalf("create: %d %v", st, created)
+	}
+	planned := ObjGet(created, "plan").(JObj)
+	revision := ObjGet(planned, "revision")
+	st, again := post(0, "10.30", first)
+	if st != 200 || ObjGet(ObjGet(again, "plan").(JObj), "revision") != revision {
+		t.Fatalf("a retried save must replay the same revision: %d %v", st, again)
+	}
+	if got := app.db.GetRow("SELECT COUNT(*) n FROM paper_plan_revisions WHERE user_id=?", u.id).Int("n"); got != 1 {
+		t.Fatalf("replay created a second revision: %d", got)
+	}
+	planHTTPError(t, s, "POST", planBase, string(MarshalJS(O(F("expectedRevision", 0), F("monthlyUsd", "11.00"), F("targetSymbol", "SPYx"), F("requestId", "paper-plan-screen-request-0002")))), u.headers(), 409, "PLAN_EDIT_CONFLICT")
+	if st, next := post(1, "11.00", "paper-plan-screen-request-0003"); st != 200 {
+		t.Fatalf("second revision: %d %v", st, next)
+	}
+	if st, stale := post(0, "10.30", first); st != 409 || errCode(string(MarshalJS(stale))) != "PLAN_EDIT_CONFLICT" {
+		t.Fatalf("a replay from a superseded revision must not resurrect it: %d %v", st, stale)
+	}
+	planHTTPError(t, s, "POST", planBase, string(MarshalJS(O(F("expectedRevision", 2), F("monthlyUsd", "11.00"), F("targetSymbol", "SPYx"), F("requestId", "short")))), u.headers(), 422, "PLAN_INVALID")
+	if got := app.db.GetRow("SELECT COUNT(*) n FROM paper_plan_requests WHERE user_id=?", u.id).Int("n"); got != 2 {
+		t.Fatalf("request ids recorded: %d", got)
+	}
+	planHTTPError(t, s, "GET", planBase+"/revisions", "", nil, 401, "UNAUTHORIZED")
+	items := ObjGet(mustParse(t, mustDo(t, s, "GET", planBase+"/revisions", "", u.headers())), "items").([]any)
+	if len(items) != 2 {
+		t.Fatalf("history length %d", len(items))
+	}
+	newest, oldest := items[0].(JObj), items[1].(JObj)
+	if ObjGet(newest, "current") != true || ObjGet(oldest, "current") != false ||
+		ObjGet(newest, "monthlyUsd") != "11.00" || ObjGet(oldest, "monthlyUsd") != "10.30" {
+		t.Fatalf("history order or flags: %v", items)
+	}
+	if _, ok := ParseISO(ObjGet(newest, "effectiveAt").(string)); !ok {
+		t.Fatalf("effectiveAt is not an ISO stamp: %v", ObjGet(newest, "effectiveAt"))
+	}
+	foreign := ObjGet(mustParse(t, mustDo(t, s, "GET", planBase+"/revisions?userId="+u.id, "", other.headers())), "items").([]any)
+	if len(foreign) != 0 {
+		t.Fatalf("foreign history leaked: %v", foreign)
+	}
+}
 func TestPaperPlanOff(t *testing.T) {
 	t.Setenv("PAPER_PLAN_ENABLED", "")
 	app, s, err := ServeTest(nil)
