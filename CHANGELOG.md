@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-11-28
+
+### Added
+- **PoC de wallet embebida Privy en devnet, apagado por defecto (refs AGEN-49):** panel "Wallet Onda (prueba devnet)" tras `VITE_PRIVY_ENABLED`, aislado como isla React cargada con `import()` (sin cambio en el bundle con el flag apagado). Login por email, dirección, saldo devnet y transferencia de prueba (máx. 0,005 SOL) que exige confirmación explícita en pantalla antes de pedir la firma y muestra recibo solo `finalized`. Onda no usa signers delegados ni `showWalletUIs: false`, y el backend y el MCP no tienen signer ni secreto. Tests unitarios, DOM y estáticos del gate. **El login real con código de email, la firma y el envío live quedan sin probar**; sin compatibilidad Jupiter. Ver `docs/privy-wallet-poc.md`.
+
 ## [0.7.2] - 2026-11-28
 
 ### Added
