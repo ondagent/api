@@ -9,6 +9,7 @@ import { REGISTRY, byMint, bySymbol } from "./registry.js";
 import { createConfirmation, createQuote, err, getPaperWallet, portfolioFor } from "./services.js";
 import { assetInfoFor } from "./asset-info-service.js";
 import { authenticateToken, requireScope, type TokenAuth } from "./mcp-tokens.js";
+import { OAUTH_ACCESS_PREFIX, authenticateOAuthAccess, bearerChallenge } from "./oauth.js";
 
 const mcpBuckets = new Map<string, { n: number; reset: number }>();
 const mcpClientsByToken = new Map<string, { name?: string; version?: string }>();
@@ -122,7 +123,7 @@ export function createMcpServer(db: DB, auth: TokenAuth, client: { name?: string
     requireScope(auth, "propose");
     const wallet = getPaperWallet(db, auth.userId);
     if (!wallet) throw err("VALIDATION", "El usuario todavía no tiene paper wallet en Onda.", 422);
-    const proposedVia = { channel: "mcp", tokenId: auth.tokenId, clientName: client.name, clientVersion: client.version };
+    const proposedVia = { channel: "mcp", authMethod: auth.kind === "oauth" ? "oauth" : "api_token", tokenId: auth.tokenId, clientName: client.name, clientVersion: client.version };
     const q = db.prepare("SELECT * FROM quotes WHERE id=?").get(String(quoteId)) as any;
     if (!q || q.user_id !== auth.userId) throw err("NOT_FOUND", "Quote no encontrada", 404);
     const tokenForQuote = byMint(q.output_mint); const symbolForQuote = tokenForQuote?.symbol || "SPYx";
@@ -157,7 +158,13 @@ export function registerMcp(app: FastifyInstance, db: DB, deps: { checkQuoteBudg
   const handler = async (req: any, reply: any) => {
     if (!config.mcpEnabled) return reply.code(404).send({ jsonrpc: "2.0", error: { code: -32004, message: "MCP_DISABLED: Onda MCP está apagado (MCP_ENABLED=false)" }, id: req.body?.id ?? null });
     let auth: TokenAuth;
-    try { auth = authenticateToken(db, req.headers.authorization); } catch (e: any) { const m = mapMcpError(e); return reply.code(401).send({ jsonrpc: "2.0", error: { code: -32001, message: `${m.code}: ${m.message}` }, id: req.body?.id ?? null }); }
+    try {
+      const bearer = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "").trim();
+      auth = bearer.startsWith(OAUTH_ACCESS_PREFIX) ? authenticateOAuthAccess(db, bearer) : authenticateToken(db, req.headers.authorization);
+    } catch (e: any) {
+      const m = mapMcpError(e);
+      if (config.mcpOauthEnabled) reply.header("www-authenticate", bearerChallenge(req.headers.authorization ? "invalid_token" : undefined));
+      return reply.code(401).send({ jsonrpc: "2.0", error: { code: -32001, message: `${m.code}: ${m.message}` }, id: req.body?.id ?? null }); }
     const method = req.body?.method;
     const toolName = method === "tools/call" ? req.body?.params?.name : undefined;
     try { deps.rateLimitMcp(auth, toolName); } catch (e: any) { const m = mapMcpError(e); return reply.code(429).send({ jsonrpc: "2.0", error: { code: -32029, message: `${m.code}: ${m.message}` }, id: req.body?.id ?? null }); }

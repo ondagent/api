@@ -11,6 +11,7 @@ import { verifyRegistryToken, jupiterPrices } from "./jupiter.js";
 import { createConfirmation, createQuote, effectiveExpiry, err, executeConfirmation, expireStaleConfirmations, getPaperWallet, PaperWalletProvider, portfolioFor, paperBalances } from "./services.js";
 import { issueToken, listTokens, revokeToken } from "./mcp-tokens.js";
 import { registerMcp, mcpRateLimit } from "./mcp.js";
+import { listGrants, registerOAuth, revokeGrant } from "./oauth.js";
 import { allAssetInfo, assetInfoFor } from "./asset-info-service.js";
 import { hub, quoteSnapshot, startPriceTicker } from "./events.js";
 import { REGISTRY } from "./registry.js";
@@ -107,10 +108,12 @@ export async function buildApp(dbPath = config.databasePath) {
   app.post("/api/v1/auth/logout", async (req: any, reply) => { try { auth(req); csrf(req); db.prepare("DELETE FROM sessions WHERE id=?").run(req.session.id); reply.clearCookie("session", { path: "/" }); return { ok: true }; } catch (e) { return replyErr(reply, e); } });
   app.get("/api/v1/me", async (req: any, reply) => { try { auth(req); return { id: req.user.id, email: req.user.email, csrfToken: req.session.csrf_token }; } catch (e) { return replyErr(reply, e); } });
 
-  app.get("/api/v1/settings/mcp-tokens", async (req: any, reply) => { try { auth(req); return { items: listTokens(db, req.user.id), mcpEnabled: config.mcpEnabled, mcpEndpoint: config.mcpEnabled ? `${config.publicBaseUrl}/mcp` : null, expiresInDays: config.mcpTokenTtlDays }; } catch (e) { return replyErr(reply, e); } });
+  app.get("/api/v1/settings/mcp-tokens", async (req: any, reply) => { try { auth(req); return { items: listTokens(db, req.user.id), grants: config.mcpOauthEnabled ? listGrants(db, req.user.id) : [], mcpOauthEnabled: config.mcpOauthEnabled, mcpEnabled: config.mcpEnabled, mcpEndpoint: config.mcpEnabled ? `${config.publicBaseUrl}/mcp` : null, expiresInDays: config.mcpTokenTtlDays }; } catch (e) { return replyErr(reply, e); } });
   app.post("/api/v1/settings/mcp-tokens", async (req: any, reply) => { try { auth(req); csrf(req); const { token, secret } = issueToken(db, req.user.id, req.body?.name, req.body?.scopes); return reply.code(201).send({ ...token, token: secret, secret }); } catch (e) { return replyErr(reply, e); } });
   app.delete("/api/v1/settings/mcp-tokens/:id", async (req: any, reply) => { try { auth(req); csrf(req); return revokeToken(db, req.user.id, req.params.id); } catch (e) { return replyErr(reply, e); } });
   app.post("/api/v1/settings/mcp-tokens/:id/revoke", async (req: any, reply) => { try { auth(req); csrf(req); return revokeToken(db, req.user.id, req.params.id); } catch (e) { return replyErr(reply, e); } });
+
+  app.delete("/api/v1/settings/mcp-grants/:id", async (req: any, reply) => { try { auth(req); csrf(req); return revokeGrant(db, req.user.id, req.params.id); } catch (e) { return replyErr(reply, e); } });
 
   app.post("/api/v1/wallets", async (req: any, reply) => {
     try { auth(req); csrf(req); const w = PaperWalletProvider.createWallet(db, req.user.id); return reply.code(201).send({ id: w.id, mode: w.mode, provider: w.provider, label: "Paper wallet (ledger demo, sin claves)" }); } catch (e) { return replyErr(reply, e); }
@@ -231,6 +234,7 @@ export async function buildApp(dbPath = config.databasePath) {
   app.get("/api/v1/portfolio", async (req: any, reply) => { try { auth(req); return await portfolioFor(db, req.user.id); } catch (e) { return replyErr(reply, e); } });
   app.get("/api/v1/transactions", async (req: any, reply) => { try { auth(req); const rows = db.prepare("SELECT * FROM confirmations WHERE user_id=? ORDER BY created_at DESC LIMIT 50").all(req.user.id) as any[]; return { items: rows.map((c) => ({ id: c.id, type: c.side, symbol: c.symbol, amountUsd: c.side === "buy" ? Number(c.amount_in_atomic) / 1e6 : null, status: c.status, mode: c.mode, txSignature: null, createdAt: c.created_at })) }; } catch (e) { return replyErr(reply, e); } });
 
+  registerOAuth(app as any, db, { auth, csrf });
   registerMcp(app as any, db, { checkQuoteBudget, rateLimitMcp: mcpRateLimit });
 
   if (process.env.SERVE_WEB === "true") {

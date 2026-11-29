@@ -59,7 +59,7 @@ export function revokeToken(db: DB, userId: string, tokenId: string) {
   return { ...publicToken(db.prepare("SELECT * FROM mcp_tokens WHERE id=?").get(tokenId) as McpTokenRow), expiredConfirmations };
 }
 
-export type TokenAuth = { tokenId: string; userId: string; scopes: McpScope[]; name: string };
+export type TokenAuth = { tokenId: string; userId: string; scopes: McpScope[]; name: string; kind?: "oauth" };
 export function authenticateToken(db: DB, authorization: string | undefined): TokenAuth {
   const token = String(authorization || "").replace(/^Bearer\s+/i, "").trim();
   if (!token) throw err("UNAUTHORIZED", "Falta el token de agente (Authorization: Bearer)", 401);

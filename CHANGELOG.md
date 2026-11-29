@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-11-28
+
+### Added
+- **OAuth 2.1 para el MCP de Onda, roadmap 1.3 (detrás de `MCP_OAUTH_ENABLED`, default `false`):** Onda actúa como authorization server para clientes MCP. Publica metadata de recurso protegido (RFC 9728, `/.well-known/oauth-protected-resource[/mcp]`) y del servidor de autorización (RFC 8414), registro dinámico de clientes públicos (RFC 7591, redirects https o loopback, rate limited), authorization code con PKCE S256 obligatorio, binding de audiencia con `resource` (RFC 8707) e `iss` en la respuesta (RFC 9207), refresh tokens rotativos con revocación de la conexión si se reutiliza uno, y revocación RFC 7009. La pantalla de consentimiento corre dentro de la sesión web existente (login, CSRF, el usuario puede reducir permisos). Los tokens son opacos y se guardan solo como hash. Mismos tres scopes cerrados (`read:portfolio`, `quote`, `propose`); no existe scope `execute` ni `confirm`. Las conexiones OAuth aparecen en Settings con vencimiento (90 días máximo) y se revocan al instante, venciendo las propuestas pendientes creadas bajo esa conexión. Con el flag apagado todo endpoint OAuth responde 404 y `/mcp` se comporta como en 0.7.1; los API tokens de 90 días siguen funcionando con el flag prendido o apagado. 13 tests con el cliente OAuth oficial del SDK de MCP contra HTTP real local. **No se probó con ChatGPT, Claude ni Cursor**, y no se prendió en producción.
+
 ## [0.8.0] - 2026-11-28
 
 ### Added

@@ -16,6 +16,10 @@ export const config = {
   paperPerProposalCapUsd: Number(process.env.PAPER_PER_PROPOSAL_CAP_USD || 25),
   paperDailyCapUsd: Number(process.env.PAPER_DAILY_CAP_USD || 50),
   mcpEnabled: process.env.MCP_ENABLED === "true",
+  // Roadmap 1.3: OAuth 2.1 authorization server for the MCP. Off by default; the 90-day API tokens work either way.
+  mcpOauthEnabled: process.env.MCP_OAUTH_ENABLED === "true",
+  mcpOauthRegisterPerHour: Number(process.env.MCP_OAUTH_REGISTER_PER_HOUR || 10),
+  mcpOauthAccessTtlSec: Number(process.env.MCP_OAUTH_ACCESS_TTL_SEC || 3600),
   publicBaseUrl: (process.env.PUBLIC_BASE_URL || "http://localhost:5173").replace(/\/$/, ""),
   mcpContractVersion: "1.0.0",
   // DIN-25/DIN-30 (AGEN-28/AGEN-31/AGEN-34): SQLite on Azure Files (SMB). busy_timeout
@@ -43,5 +47,5 @@ export const config = {
   // heartbeat para proxies. Sin env nueva salvo estos dos con default seguro.
   ssePriceTickMs: Number(process.env.SSE_PRICE_TICK_MS || 12000),
   sseHeartbeatMs: Number(process.env.SSE_HEARTBEAT_MS || 20000),
-  serverVersion: "0.8.0",
+  serverVersion: "0.9.0",
 };
