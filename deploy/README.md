@@ -17,18 +17,24 @@ Run local: `docker run -p 8080:8080 -e SESSION_SECRET=$(openssl rand -hex 32) on
 runs the Node image above. When the switch is decided, the build is:
 
 ```bash
-# from the repo root, with pnpm install + pnpm build already run for apps/web
+# from the repo root; the Dockerfile also builds apps/web
 docker build -f deploy/Dockerfile.go -t onda-go .
-docker run -p 8080:8080 -e SESSION_SECRET=$(openssl rand -hex 32) \
-  -e DATABASE_PATH=/data/app.sqlite -v "$PWD/data:/data" onda-go
+docker volume create onda-go-data
+docker run -p 127.0.0.1:8080:8080 -e SESSION_SECRET=$(openssl rand -hex 32) \
+  -e EXECUTION_ENABLED=false -e EXECUTION_MODE=paper -v onda-go-data:/data onda-go
 ```
 
 Differences from the Node image: the build stage is `golang:1.24-bookworm` running
 `CGO_ENABLED=0 go build ./cmd/onda-api` inside `backend-go/`, and the runtime stage is
-`gcr.io/distroless/static-debian12` (no Node, no shell) with `apps/web/dist` copied in for
+`gcr.io/distroless/static-debian12:nonroot` (UID/GID 65532, no Node, no shell) with `apps/web/dist` copied in for
 `SERVE_WEB=true`. The binary is static, so there is no C toolchain and no argon2 native
 module in the final image. The database contract is unchanged: same SQLite file, same
 schema, no migration step.
+
+A new Docker volume inherits the ownership of `/data` from the image. A bind mount or
+an existing volume masks that directory; on an isolated restore, verify that UID/GID
+65532 can write the database and create its SQLite sidecars. Verify this independently
+on Azure Files before planning a revision change.
 
 ## Live resources (rg-agent-trading-preview, eastus)
 

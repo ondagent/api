@@ -8,6 +8,11 @@
 ### Changed
 - CI suma el job `go` (gofmt, vet y suite offline) en paralelo al job de Node.
 
+## [0.10.2] - 2026-11-29
+
+### Fixed
+- **Imagen Go sin root (refs DIN-47):** ejecuta como UID/GID 65532 y prepara `/data` con ese propietario para volúmenes Docker nuevos. CI construye la imagen y verifica el usuario; los volúmenes restaurados y Azure Files requieren verificar permisos por separado. Sin despliegue.
+
 ## [0.10.1] - 2026-11-29
 
 ### Changed
