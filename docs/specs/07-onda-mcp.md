@@ -262,6 +262,12 @@ Ningún copy de Onda (landing, ayuda, respuestas MCP) puede prometer auto-descub
 7. El agente espera unos segundos y consulta `onda_get_confirmation { confirmationId }` (polling ≥5 s): `pending` → sigue esperando sin afirmar nada; `executed` → recibo; `rejected`/`expired` → lo cuenta en una línea sin insistir (flujo de spec 03).
 8. **Recibo que el agente puede mostrar** (paper, hoy): *"Listo. Simulado a quote: se acreditaron ≈ X SPYx por 50 USD en tu saldo paper de Onda (modo paper, no es una transacción on-chain)."* En real (flag prendido, futuro): *“Compraste ≈ X SPYx por 50 USD. Ver transacción: <explorerUrl>”* — solo tras `finalized` + reconciliación, copys de [04-confirmation-gate.md](04-confirmation-gate.md).
 
+#### 5.8 Panel "Conectá tu agente" y sesión demo (v0.10.0, DIN-44)
+
+**Estado de implementación (v0.10.0):** la web trae un panel "Conectá tu agente" que reemplaza el copy-paste manual de §5.1 para el camino feliz: con un clic crea un token (`read:portfolio`, `quote`, `propose`, nombre "Mi agente · panel") y arma tres bloques con la URL real de `/mcp` y el token, que se muestra **una sola vez** y vive solo en memoria de la pantalla: Claude Desktop (`npx mcp-remote <url> --header "Authorization:${ONDA_AUTH}"` con el valor en `env`, para evitar el problema de espacios del header), Cursor (`url` + `headers` en `mcp.json`) y un `curl` de `tools/list`. "Probar conexión" llama `POST /api/v1/settings/mcp-test` (sesión + CSRF, 10/min por usuario), que ejecuta `tools/list` contra el propio `/mcp` dentro del proceso con ese token. **Honestidad:** verifica que el token es válido y que el MCP de Onda responde; no verifica el cliente del usuario ni la alcanzabilidad desde su red, y la UI lo dice. El panel no cambia la verdad de §5.6: ningún agente descubre Onda solo.
+
+**Sesión demo** (`DEMO_MODE_ENABLED=true`, default `false`): `POST /api/v1/demo/session` crea un usuario efímero paper y una sesión con la cookie normal. Reglas que afectan al MCP: máximo 1 token activo por usuario demo (409 `DEMO_TOKEN_CAP`; revocar libera el cupo), los tokens dejan de autenticar apenas vence la demo (24 h, `authenticateToken` lo chequea además del barrido que borra los datos), y las demos no pueden autorizar clientes OAuth (§3.4). Rate limit por IP y tope global de sesiones activas; detrás de un ingress hace falta `TRUST_PROXY=true`. Los scopes no cambian: sigue sin existir `execute` ni `confirm`, y la firma es siempre el gesto en la web.
+
 ### 6. Seguridad y abuso
 
 #### 6.1 Threat model

@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-11-29
+
+### Changed
+- **Auditoría de diseño manual de las superficies de la demo (refs DIN-44):** como el skill gstack-design-review depende de Aside y de binarios que no existen en esta máquina, se hizo el pase manual de las 10 categorías sobre Chromium real. Correcciones: targets táctiles de 44 px en chips, tabs, copiar, tour y banner en móvil o puntero grueso; código del panel de agente a 12 px; `color-scheme: dark` en `:root` (scrollbars y controles nativos); banner demo más compacto en móvil; se quitan los tres botones de bienvenida que duplicaban a los prompts sugeridos.
+- **Docs:** `docs/roadmap.md` (fila 1.4, demo del producto) y spec 07 §5.8 (panel "Conectá tu agente", prueba `tools/list` server-side, reglas de la sesión demo para el MCP). Sin cambios de API.
+
 ## [0.10.0] - 2026-11-29
 
 ### Added
