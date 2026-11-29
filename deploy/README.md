@@ -45,11 +45,11 @@ The monorepo was split into `ondagent/api`, `ondagent/web` and `ondagent/landing
 
 | Build arg | Default | Meaning |
 | --- | --- | --- |
-| `WEB_REPO` | `https://github.com/ondagent/web.git` | Where the web client comes from. |
+| `WEB_REPO` | `ondagent/web` | GitHub `owner/repo` the web client comes from. |
 | `WEB_REF` | `v0.13.1` | Tag or commit of `ondagent/web` to bundle. Pin a tag for a release; `main` works for a rehearsal. |
 | `VITE_API_URL` | empty | Leave empty for same-origin serving. |
 
-The Dockerfiles use the Docker `ADD <git-url>#<ref>` form, so they need BuildKit (the default in current Docker) and network access to GitHub. Each web release must declare the API version it targets (`onda.apiVersion` in the web `package.json`) and this repository publishes its contract at `docs/contract/api-contract.json`; bundle a `WEB_REF` whose `apiVersion` matches this repository's `VERSION`.
+The Dockerfiles download the web source as a tarball from `codeload.github.com` inside the build (no BuildKit-only syntax, so any Docker builder works), so the build needs network access to GitHub. Each web release must declare the API version it targets (`onda.apiVersion` in the web `package.json`) and this repository publishes its contract at `docs/contract/api-contract.json`; bundle a `WEB_REF` whose `apiVersion` matches this repository's `VERSION`.
 
 Azure Container Apps build and rollout, in order (the existing resources are listed under *Live resources* below; the names are unchanged):
 

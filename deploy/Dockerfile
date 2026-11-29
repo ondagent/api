@@ -1,14 +1,12 @@
 # Node rollback image for the Onda API (the image Azure Container Apps ran before the Go switch).
 # The web client lives in https://github.com/ondagent/web and is built here from a pinned ref
-# (git ADD needs BuildKit, the default in current Docker).
-ARG WEB_REPO=https://github.com/ondagent/web.git
-ARG WEB_REF=v0.13.1
-
+# (downloaded as a source tarball from GitHub, so any Docker builder works; ARG WEB_REF picks the tag).
 FROM node:24-bookworm-slim AS web
 RUN corepack enable && corepack prepare pnpm@12.11.2 --activate
-ARG WEB_REPO
-ARG WEB_REF
-ADD ${WEB_REPO}#${WEB_REF} /web
+ARG WEB_REPO=ondagent/web
+ARG WEB_REF=v0.13.1
+RUN mkdir -p /web && node -e "fetch('https://codeload.github.com/'+process.argv[1]+'/tar.gz/'+process.argv[2]).then(r=>{if(!r.ok)throw new Error('web download failed: HTTP '+r.status);return r.arrayBuffer()}).then(b=>require('fs').writeFileSync('/tmp/web.tgz',Buffer.from(b)))" "$WEB_REPO" "$WEB_REF" \
+ && tar -xzf /tmp/web.tgz --strip-components=1 -C /web && rm /tmp/web.tgz
 WORKDIR /web
 RUN pnpm install --frozen-lockfile --ignore-scripts
 ARG VITE_API_URL=""

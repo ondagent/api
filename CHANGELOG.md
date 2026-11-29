@@ -10,7 +10,7 @@ Release notes for `ondagent/api` (Spanish, the project's working language). The 
 
 ### Changed
 - **Repositorio dividido en tres:** este repo conserva `backend-go/`, `apps/api/`, `agent/`, `deploy/`, `docs/specs`, `VERSION` y el CHANGELOG, con la historia de esas rutas. La web pasó a `ondagent/web` y la landing a `ondagent/landing`. La versión no cambia (0.13.1).
-- Los Dockerfiles ya no copian `apps/web`: bajan `ondagent/web` en el tag `WEB_REF` (por defecto `v0.13.1`) con `ADD <git-url>#<ref>`. El overlay kind y el runtime siguen igual.
+- Los Dockerfiles ya no copian `apps/web`: bajan el código fuente de `ondagent/web` (tarball de GitHub, sin sintaxis exclusiva de BuildKit) en el tag `WEB_REF` (por defecto `v0.13.1`). El overlay kind y el runtime siguen igual.
 - `package.json` raíz queda como `onda-api` y construye solo la API Node (build de rollback). `pnpm-lock.yaml` se regeneró sin la web.
 - CI propio: jobs `node`, `go` (incluye la verificación del contrato) y `go-image`. Producción sigue desplegándose desde el monorepo original; el build de imagen desde estos repos está documentado, no ejecutado, en `deploy/README.md`.
 - Docs: la guía de la web (`docs/dev-setup.md`, `docs/privy-wallet-poc.md`) se movió a `ondagent/web`; la ruta de claves de `tools/devnet-rehearsal` ya no apunta a un directorio de la máquina de quien lo escribió.
