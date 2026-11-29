@@ -10,6 +10,26 @@ SQLite at `DATABASE_PATH` (mounted Azure Files share on Container Apps). Env: EX
 Build: `docker build -f deploy/Dockerfile -t onda .`
 Run local: `docker run -p 8080:8080 -e SESSION_SECRET=$(openssl rand -hex 32) onda`
 
+## Go backend image (parity track, not deployed)
+
+`backend-go/` builds the same API as a static Go binary (see
+`backend-go/MIGRATION-REPORT.md`). No image from it is published and Container Apps still
+runs the Node image above. When the switch is decided, the build is:
+
+```bash
+# from the repo root, with pnpm install + pnpm build already run for apps/web
+docker build -f deploy/Dockerfile.go -t onda-go .
+docker run -p 8080:8080 -e SESSION_SECRET=$(openssl rand -hex 32) \
+  -e DATABASE_PATH=/data/app.sqlite -v "$PWD/data:/data" onda-go
+```
+
+Differences from the Node image: the build stage is `golang:1.24-bookworm` running
+`CGO_ENABLED=0 go build ./cmd/onda-api` inside `backend-go/`, and the runtime stage is
+`gcr.io/distroless/static-debian12` (no Node, no shell) with `apps/web/dist` copied in for
+`SERVE_WEB=true`. The binary is static, so there is no C toolchain and no argon2 native
+module in the final image. The database contract is unchanged: same SQLite file, same
+schema, no migration step.
+
 ## Live resources (rg-agent-trading-preview, eastus)
 
 App: https://onda.wonderfulsky-b50ff12c.eastus.azurecontainerapps.io/ — “Onda — Tu agente inversor”, running in Container Apps.

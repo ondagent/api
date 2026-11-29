@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Added
+- **Backend de Onda en Go, vía de paridad (refs DIN-46, borrador sin deploy):** `backend-go/` implementa el mismo API que `apps/api` como target de build independiente — mismas rutas, campos JSON, status y códigos de error, sesión/CSRF, gate de confirmación con supersede y TTL, cadena de auditoría sha256 byte-exacta, 7 tools MCP sin autoridad de ejecución, OAuth 2.1 y SSE. Lee el mismo archivo SQLite de producción sin migración (reglas de boot de DIN-25/DIN-30 portadas: journal existente respetado, `busy_timeout`, retry acotado, 0 bytes vs corrupto). Driver `modernc.org/sqlite` (Go puro, sin CGO) y `golang.org/x/crypto` para verificar los hashes argon2id de Node. Probes: suite offline `go test ./... -short` (~6 s, 38 tests), replay shadow de 76 requests idénticos contra Node, cadena escrita por Node verificada y extendida por Go y viceversa, SSE vivo 1m32s. Node sigue siendo el runtime desplegado y `VERSION` no cambia; rollout en `deploy/README.md`. Detalle y límites en `backend-go/MIGRATION-REPORT.md`.
+
+### Changed
+- CI suma el job `go` (gofmt, vet y suite offline) en paralelo al job de Node.
+
 ## [0.10.1] - 2026-11-29
 
 ### Changed
