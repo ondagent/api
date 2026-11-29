@@ -1,6 +1,6 @@
 # Onda en Kubernetes local (kind)
 
-Container Apps sigue siendo el entorno del preview. Este ensayo usa un clúster descartable de un nodo, el mismo [Dockerfile](../Dockerfile) y datos sintéticos. No requiere Azure, ACR, cuentas de la app en producción ni fondos. Sí requiere salida a internet para bajar las imágenes/dependencias y para el boot check de Jupiter.
+Container Apps sigue siendo el entorno del preview. Este ensayo usa un clúster descartable de un nodo, el mismo [Dockerfile](../Dockerfile) (que baja `ondagent/web` en el build; ver `WEB_REF` en [deploy/README.md](../README.md)) y datos sintéticos. No requiere Azure, ACR, cuentas de la app en producción ni fondos. Sí requiere salida a internet para bajar las imágenes/dependencias y para el boot check de Jupiter.
 
 ## Arranque desde cero
 

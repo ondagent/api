@@ -1,11 +1,24 @@
 # Changelog
 
+Release notes for `ondagent/api` (Spanish, the project's working language). The version line is shared with the original monorepo: entries up to 0.13.1 come from `meschinidino/agent-trading` and are kept whole because the API, the web client and the landing shipped together; entries about the UI (`apps/web`) now belong to [`ondagent/web`](https://github.com/ondagent/web) and landing entries to [`ondagent/landing`](https://github.com/ondagent/landing). Versions here: **api 0.13.1** (web 0.13.1, landing 0.1.0 in their repositories).
+
 ## [Unreleased]
 
 ### Added
-- **Backend de Onda en Go, vía de paridad (refs DIN-46, borrador sin deploy):** `backend-go/` implementa el mismo API que `apps/api` como target de build independiente — mismas rutas, campos JSON, status y códigos de error, sesión/CSRF, gate de confirmación con supersede y TTL, cadena de auditoría sha256 byte-exacta, 7 tools MCP sin autoridad de ejecución, OAuth 2.1 y SSE. Lee el mismo archivo SQLite de producción sin migración (reglas de boot de DIN-25/DIN-30 portadas: journal existente respetado, `busy_timeout`, retry acotado, 0 bytes vs corrupto). Driver `modernc.org/sqlite` (Go puro, sin CGO) y `golang.org/x/crypto` para verificar los hashes argon2id de Node. Probes: suite offline `go test ./... -short` (~6 s, 38 tests), replay shadow de 76 requests idénticos contra Node, cadena escrita por Node verificada y extendida por Go y viceversa, SSE vivo 1m32s. Node sigue siendo el runtime desplegado y `VERSION` no cambia; rollout en `deploy/README.md`. Detalle y límites en `backend-go/MIGRATION-REPORT.md`.
+- **Contrato publicado y versionado (split de repositorios):** `docs/contract/api-contract.json` lista rutas, guardas de auth, flags y las 7 tools MCP con su schema, bajo `apiVersion` = `VERSION`. Un test de Go (`TestContractFileMatchesRoutes`) falla si el archivo queda desactualizado respecto del router. `ondagent/web` fija la versión que apunta y verifica sus rutas contra este archivo en CI.
+- Test `apps/api/test/no-privy.test.ts`: el backend y el agente no contienen ni firmante ni secretos de Privy (la aserción vivía en los tests de la web y se movió acá porque necesita este código).
 
 ### Changed
+- **Repositorio dividido en tres:** este repo conserva `backend-go/`, `apps/api/`, `agent/`, `deploy/`, `docs/specs`, `VERSION` y el CHANGELOG, con la historia de esas rutas. La web pasó a `ondagent/web` y la landing a `ondagent/landing`. La versión no cambia (0.13.1).
+- Los Dockerfiles ya no copian `apps/web`: bajan `ondagent/web` en el tag `WEB_REF` (por defecto `v0.13.1`) con `ADD <git-url>#<ref>`. El overlay kind y el runtime siguen igual.
+- `package.json` raíz queda como `onda-api` y construye solo la API Node (build de rollback). `pnpm-lock.yaml` se regeneró sin la web.
+- CI propio: jobs `node`, `go` (incluye la verificación del contrato) y `go-image`. Producción sigue desplegándose desde el monorepo original; el build de imagen desde estos repos está documentado, no ejecutado, en `deploy/README.md`.
+- Docs: la guía de la web (`docs/dev-setup.md`, `docs/privy-wallet-poc.md`) se movió a `ondagent/web`; la ruta de claves de `tools/devnet-rehearsal` ya no apunta a un directorio de la máquina de quien lo escribió.
+
+### Added (antes del split)
+- **Backend de Onda en Go, vía de paridad (refs DIN-46, borrador sin deploy):** `backend-go/` implementa el mismo API que `apps/api` como target de build independiente — mismas rutas, campos JSON, status y códigos de error, sesión/CSRF, gate de confirmación con supersede y TTL, cadena de auditoría sha256 byte-exacta, 7 tools MCP sin autoridad de ejecución, OAuth 2.1 y SSE. Lee el mismo archivo SQLite de producción sin migración (reglas de boot de DIN-25/DIN-30 portadas: journal existente respetado, `busy_timeout`, retry acotado, 0 bytes vs corrupto). Driver `modernc.org/sqlite` (Go puro, sin CGO) y `golang.org/x/crypto` para verificar los hashes argon2id de Node. Probes: suite offline `go test ./... -short` (~6 s, 38 tests), replay shadow de 76 requests idénticos contra Node, cadena escrita por Node verificada y extendida por Go y viceversa, SSE vivo 1m32s. Node sigue siendo el runtime desplegado y `VERSION` no cambia; rollout en `deploy/README.md`. Detalle y límites en `backend-go/MIGRATION-REPORT.md`.
+
+### Changed (antes del split)
 - CI suma el job `go` (gofmt, vet y suite offline) en paralelo al job de Node.
 
 ## [0.13.1] - 2026-11-29
@@ -36,7 +49,7 @@
 ## [0.10.1] - 2026-11-29
 
 ### Changed
-- **Auditoría de diseño manual de las superficies de la demo (refs DIN-44):** como el skill gstack-design-review depende de Aside y de binarios que no existen en esta máquina, se hizo el pase manual de las 10 categorías sobre Chromium real. Correcciones: targets táctiles de 44 px en chips, tabs, copiar, tour y banner en móvil o puntero grueso; código del panel de agente a 12 px; `color-scheme: dark` en `:root` (scrollbars y controles nativos); banner demo más compacto en móvil; se quitan los tres botones de bienvenida que duplicaban a los prompts sugeridos.
+- **Auditoría de diseño manual de las superficies de la demo (refs DIN-44):** como la herramienta de auditoría automática no estaba disponible en el entorno de trabajo, se hizo el pase manual de las 10 categorías sobre Chromium real. Correcciones: targets táctiles de 44 px en chips, tabs, copiar, tour y banner en móvil o puntero grueso; código del panel de agente a 12 px; `color-scheme: dark` en `:root` (scrollbars y controles nativos); banner demo más compacto en móvil; se quitan los tres botones de bienvenida que duplicaban a los prompts sugeridos.
 - **Docs:** `docs/roadmap.md` (fila 1.4, demo del producto) y spec 07 §5.8 (panel "Conectá tu agente", prueba `tools/list` server-side, reglas de la sesión demo para el MCP). Sin cambios de API.
 
 ## [0.10.0] - 2026-11-29

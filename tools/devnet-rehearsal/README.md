@@ -21,7 +21,7 @@ El RPC ya no sirve airdrops, así que el ensayo puede usar una clave de prueba *
 1. Generá la clave en un directorio fuera del repo (o en `.devnet-keys/`, ignorado por git) con permisos 0600. Este comando solo imprime la dirección pública:
 
    ```sh
-   mkdir -p ~/.capy/work && node -e 'const{Keypair}=require("@solana/web3.js");const fs=require("fs");const k=Keypair.generate();fs.writeFileSync(process.argv[1],JSON.stringify([...k.secretKey]),{mode:0o600});console.log(k.publicKey.toBase58())' ~/.capy/work/devnet-test-key.json
+   mkdir -p ~/.onda && node -e 'const{Keypair}=require("@solana/web3.js");const fs=require("fs");const k=Keypair.generate();fs.writeFileSync(process.argv[1],JSON.stringify([...k.secretKey]),{mode:0o600});console.log(k.publicKey.toBase58())' ~/.onda/devnet-test-key.json
    ```
 
    (ejecutarlo dentro de `tools/devnet-rehearsal` tras `npm ci --ignore-scripts`; `solana-keygen new --no-bip39-passphrase -o <ruta>` también sirve).
@@ -29,7 +29,7 @@ El RPC ya no sirve airdrops, así que el ensayo puede usar una clave de prueba *
 3. Ejecutá el ensayo apuntando a la clave:
 
    ```sh
-   DEVNET_KEYPAIR_PATH=~/.capy/work/devnet-test-key.json node rehearsal.mjs --live --automated
+   DEVNET_KEYPAIR_PATH=~/.onda/devnet-test-key.json node rehearsal.mjs --live --automated
    ```
 
 Con la variable definida el ensayo no llama a `requestAirdrop`: comprueba el genesis, lee el saldo `finalized` y, si no alcanza para 0,001 SOL más fees, se detiene e imprime la dirección a fondear. El resto no cambia: aprobación de un solo uso, firma etiquetada `automated-test-key`, recibo solo con la transacción `finalized`. La clave se rechaza si el archivo no es 0600 o si está dentro del repo sin estar ignorado por git; no se imprime en logs, eventos ni errores. Sin la variable, el comportamiento es el anterior (clave efímera).

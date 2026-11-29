@@ -1,0 +1,359 @@
+{
+  "apiVersion": "0.13.1",
+  "mcpContractVersion": "1.0.0",
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/.well-known/oauth-authorization-server",
+      "auth": "public",
+      "flag": "MCP_OAUTH_ENABLED"
+    },
+    {
+      "method": "GET",
+      "path": "/.well-known/oauth-protected-resource",
+      "auth": "public",
+      "flag": "MCP_OAUTH_ENABLED"
+    },
+    {
+      "method": "GET",
+      "path": "/.well-known/oauth-protected-resource/mcp",
+      "auth": "public",
+      "flag": "MCP_OAUTH_ENABLED"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/assets",
+      "auth": "public"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/assets/{symbol}",
+      "auth": "public"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/login",
+      "auth": "public"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/logout",
+      "auth": "session"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/register",
+      "auth": "public"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/chat/message",
+      "auth": "session"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/confirmations/{id}",
+      "auth": "session"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/confirmations/{id}/confirm",
+      "auth": "session"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/confirmations/{id}/present",
+      "auth": "session"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/confirmations/{id}/reject",
+      "auth": "session"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/connected-wallet/balances",
+      "auth": "session"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/demo/session",
+      "auth": "public",
+      "flag": "DEMO_MODE_ENABLED"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/events",
+      "auth": "session"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me",
+      "auth": "session"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/paper-plan",
+      "auth": "session",
+      "flag": "PAPER_PLAN_ENABLED"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/paper-plan",
+      "auth": "session",
+      "flag": "PAPER_PLAN_ENABLED"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/paper-plan/month",
+      "auth": "session",
+      "flag": "PAPER_PLAN_ENABLED"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/paper-plan/offers",
+      "auth": "session",
+      "flag": "PAPER_PLAN_ENABLED"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/paper-plan/offers/{id}/prepare",
+      "auth": "session",
+      "flag": "PAPER_PLAN_ENABLED"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/paper-plan/revisions",
+      "auth": "session",
+      "flag": "PAPER_PLAN_ENABLED"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/portfolio",
+      "auth": "session"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/quotes",
+      "auth": "session"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/settings/mcp-grants/{id}",
+      "auth": "session"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/settings/mcp-test",
+      "auth": "session"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/settings/mcp-tokens",
+      "auth": "session"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/settings/mcp-tokens",
+      "auth": "session"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/settings/mcp-tokens/{id}",
+      "auth": "session"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/settings/mcp-tokens/{id}/revoke",
+      "auth": "session"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/transactions",
+      "auth": "session"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/wallets",
+      "auth": "session"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/wallets",
+      "auth": "session"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/wallets/{id}/deposit",
+      "auth": "session"
+    },
+    {
+      "method": "GET",
+      "path": "/health",
+      "auth": "public"
+    },
+    {
+      "method": "DELETE",
+      "path": "/mcp",
+      "auth": "public",
+      "flag": "MCP_ENABLED"
+    },
+    {
+      "method": "GET",
+      "path": "/mcp",
+      "auth": "public",
+      "flag": "MCP_ENABLED"
+    },
+    {
+      "method": "POST",
+      "path": "/mcp",
+      "auth": "bearer",
+      "flag": "MCP_ENABLED"
+    },
+    {
+      "method": "GET",
+      "path": "/oauth/authorize",
+      "auth": "public",
+      "flag": "MCP_OAUTH_ENABLED"
+    },
+    {
+      "method": "POST",
+      "path": "/oauth/authorize/decision",
+      "auth": "session",
+      "flag": "MCP_OAUTH_ENABLED"
+    },
+    {
+      "method": "POST",
+      "path": "/oauth/register",
+      "auth": "public",
+      "flag": "MCP_OAUTH_ENABLED"
+    },
+    {
+      "method": "POST",
+      "path": "/oauth/revoke",
+      "auth": "public",
+      "flag": "MCP_OAUTH_ENABLED"
+    },
+    {
+      "method": "POST",
+      "path": "/oauth/token",
+      "auth": "public",
+      "flag": "MCP_OAUTH_ENABLED"
+    }
+  ],
+  "mcpTools": [
+    {
+      "name": "onda_list_assets",
+      "readOnly": true,
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "onda_get_asset_info",
+      "readOnly": true,
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "enum": [
+              "SPYx",
+              "AAPLx",
+              "NVDAx"
+            ],
+            "description": "Símbolo canónico de onda_list_assets"
+          }
+        },
+        "required": [
+          "symbol"
+        ]
+      }
+    },
+    {
+      "name": "onda_get_portfolio",
+      "readOnly": true,
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "onda_get_limits",
+      "readOnly": true,
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "onda_quote_swap",
+      "readOnly": false,
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "enum": [
+              "SPYx",
+              "AAPLx",
+              "NVDAx"
+            ],
+            "description": "Símbolo canónico de onda_list_assets"
+          },
+          "amountUsd": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "description": "Monto en USD humanos, mayor a 0"
+          }
+        },
+        "required": [
+          "symbol",
+          "amountUsd"
+        ]
+      }
+    },
+    {
+      "name": "onda_propose_trade",
+      "readOnly": false,
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "quoteId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "quoteId vigente devuelto por onda_quote_swap"
+          }
+        },
+        "required": [
+          "quoteId"
+        ]
+      }
+    },
+    {
+      "name": "onda_get_confirmation",
+      "readOnly": true,
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "confirmationId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "confirmationId devuelto por onda_propose_trade"
+          }
+        },
+        "required": [
+          "confirmationId"
+        ]
+      }
+    }
+  ]
+}
