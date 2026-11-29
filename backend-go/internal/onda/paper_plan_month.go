@@ -1,6 +1,7 @@
 package onda
 
 import (
+	"context"
 	"database/sql"
 	"math/big"
 	"net/http"
@@ -25,40 +26,49 @@ type monthFill struct {
 }
 
 func (a *App) handlePlanMonth(w http.ResponseWriter, r *http.Request, userID string) error {
-	now := time.Now().UTC()
 	month := r.URL.Query().Get("month")
+	report, err := a.monthReport(userID, month)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, report)
+	return nil
+}
+
+func (a *App) monthReport(userID, month string) (JObj, error) {
+	now := time.Now().UTC()
 	if month == "" {
 		month = now.Format("2006-01")
 	}
 	start, err := time.Parse("2006-01", month)
 	if err != nil || start.Format("2006-01") != month || start.Year() < 1000 || start.After(now) {
-		return makeErr("PLAN_MONTH_INVALID", "Elegí un mes válido en formato AAAA-MM, no posterior al actual (UTC).", 422)
+		return nil, makeErr("PLAN_MONTH_INVALID", "Elegí un mes válido en formato AAAA-MM, no posterior al actual (UTC).", 422)
 	}
 	end := start.AddDate(0, 1, 0)
 	from, to := start.Format(time.DateOnly), end.Format(time.DateOnly)
-	tx, err := a.db.BeginTx(r.Context(), &sql.TxOptions{ReadOnly: true})
+	tx, err := a.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer tx.Rollback()
 	rows, err := tx.Query(`SELECT `+planColumns+` FROM paper_plan_revisions WHERE user_id=? AND effective_at<? AND
 		(effective_at>=? OR id=(SELECT MAX(id) FROM paper_plan_revisions WHERE user_id=? AND effective_at<?)) ORDER BY id`,
 		userID, to, from, userID, from)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var segments []*monthSegment
 	for rows.Next() {
 		s := &monthSegment{}
-		if err := rows.Scan(&s.id, &s.effective, &s.target, &s.cents, &s.cap, &s.capBps); err != nil {
+		if err := rows.Scan(&s.id, &s.effective, &s.target, &s.cents, &s.cap, &s.capBps, &s.day); err != nil {
 			rows.Close()
-			return err
+			return nil, err
 		}
 		segments = append(segments, s)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return err
+		return nil, err
 	}
 	if len(segments) > 1 {
 		if effective, ok := ParseISO(segments[1].effective); ok && effective.Equal(start) {
@@ -88,7 +98,7 @@ func (a *App) handlePlanMonth(w http.ResponseWriter, r *http.Request, userID str
 	LEFT JOIN executions e ON e.order_id=o.id AND e.rowid=(SELECT MAX(rowid) FROM executions WHERE order_id=o.id)
 		AND (SELECT COUNT(*) FROM executions WHERE order_id=o.id)=1`, userID, from, to, userID, from, to)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	fills := map[string]*monthFill{}
 	for rows.Next() {
@@ -99,7 +109,7 @@ func (a *App) handlePlanMonth(w http.ResponseWriter, r *http.Request, userID str
 			&record.side, &record.symbol, &record.wallet, &record.input, &record.output, &record.amountIn, &record.actualOut,
 			&record.fee, &record.confirmed); err != nil {
 			rows.Close()
-			return err
+			return nil, err
 		}
 		f, ok := fills[id]
 		if !ok {
@@ -120,10 +130,10 @@ func (a *App) handlePlanMonth(w http.ResponseWriter, r *http.Request, userID str
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return err
+		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
-		return err
+		return nil, err
 	}
 	var bought, sold, knownFee big.Int
 	var reconciled, unreconciled, knownCount, missingCount int
@@ -184,7 +194,15 @@ func (a *App) handlePlanMonth(w http.ResponseWriter, r *http.Request, userID str
 		if unreconciled == 0 {
 			reached = s.bought.Cmp(big.NewInt(s.cents*10000)) >= 0
 		}
-		details = append(details, O(F("plan", s.json()), F("targetBuyUsd", usd(&s.bought)), F("targetReached", reached)))
+		var shortfall any
+		if unreconciled == 0 {
+			short := new(big.Int).Sub(big.NewInt(s.cents*10000), &s.bought)
+			if short.Sign() < 0 {
+				short.SetInt64(0)
+			}
+			shortfall = usd(short)
+		}
+		details = append(details, O(F("plan", s.json()), F("targetBuyUsd", usd(&s.bought)), F("targetReached", reached), F("shortfallUsd", shortfall)))
 	}
 	var known, total any
 	if knownCount > 0 {
@@ -193,11 +211,10 @@ func (a *App) handlePlanMonth(w http.ResponseWriter, r *http.Request, userID str
 			total = known
 		}
 	}
-	writeJSON(w, 200, O(F("mode", "paper"), F("month", month), F("timezone", "UTC"),
+	return O(F("mode", "paper"), F("month", month), F("timezone", "UTC"),
 		F("closed", !now.Before(end)), F("revisions", details),
 		F("buyUsd", usd(&bought)), F("sellUsd", usd(&sold)),
 		F("reconciledFills", reconciled), F("unreconciledFills", unreconciled),
 		F("fees", O(F("knownLamports", known), F("totalLamports", total),
-			F("fillsWithKnownFee", knownCount), F("fillsWithoutKnownFee", missingCount)))))
-	return nil
+			F("fillsWithKnownFee", knownCount), F("fillsWithoutKnownFee", missingCount)))), nil
 }

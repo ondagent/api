@@ -44,6 +44,19 @@ Las tablas del plan se crean solo al arrancar con `PAPER_PLAN_ENABLED=true`, nun
 4. La sentencia más costosa es el índice sobre `paper_ledger(user_id, created_at)`: recorre el ledger existente. Con un ledger grande, ese primer arranque hace más E/S que los demás.
 5. Todo esto está verificado **solo** contra SQLite en memoria y archivos locales en la suite y el ensayo. Sobre un volumen SMB real, con el archivo tomado por otra revisión, no se probó. Antes de prender el flag en un despliegue: ensayar con una copia del volumen, una sola revisión activa y el cambio de revisiones ordenado de siempre (desactivar la vieja antes de activar la nueva).
 
+## Aportes programados y desvío (DIN-52)
+
+Un aporte recurrente es **una expectativa registrada, no una orden**. La revisión del plan guarda `contributionDay` (1 a 28; `0` o ausente significa sin aportes). Cuando ese día llega, el servidor escribe una fila en `paper_plan_offers` para el período UTC: monto igual al objetivo de la revisión vigente y fecha de vencimiento en ese día (recortado al último día del mes si hiciera falta). Nada más: el barrido **no cotiza, no crea propuestas, no toca el ledger y no llama a ningún proveedor**.
+
+- **Cuándo se materializa.** Al arrancar con el flag prendido, cada 5 minutos, y en el mismo request que guarda un plan cuyo día ya llegó. Las tres vías son idempotentes por `UNIQUE(user_id, period)`, así que la expectativa aparece apenas corresponde y nunca se duplica.
+- **Sobrevive al reinicio.** No hay estado en memoria: el barrido relee el plan vigente y los períodos guardados, y el arranque reconstruye solo lo que falte. Un proceso que reinicia a mitad de mes vuelve a marcar como pendiente lo que el ledger todavía no cubre.
+- **Cómo se vuelve propuesta.** `POST /api/v1/paper-plan/offers/{id}/prepare` solo acepta un aporte en estado `due`. Cotiza y crea la confirmación por el mismo `CreateConfirmation` que cualquier otra propuesta, así que el tope de concentración, la revisión vigente y el vencimiento se aplican igual. Si ya existe una propuesta pendiente para ese aporte, devuelve la misma en vez de cotizar de nuevo (`requestId` `offer-<id>`), y la pantalla manda a `/confirm/{id}` para firmar.
+- **Falla cerrado y deja el pendiente visible.** Sin precio vigente, sin wallet, con saldo insuficiente o con la cotización vencida, `prepare` responde `PLAN_DATA_UNAVAILABLE` o `QUOTE_EXPIRED` y el aporte sigue en `due`: no se saltea ni se marca cubierto. Un aporte que todavía no venció responde 409 `PLAN_OFFER_NOT_DUE`.
+- **Estados.** `covered` cuando las compras conciliadas del período alcanzan el monto; `unverified` si hay movimientos sin conciliar; `upcoming` antes de la fecha; `due` en el resto. El monto comprado sale del mismo informe mensual, con la misma regla de conciliación.
+- **Desvío.** El informe agrega `shortfallUsd` por revisión: cuánto falta para el objetivo mensual, en unidades exactas, o `null` cuando hay movimientos sin conciliar. La pantalla lo dice en lenguaje llano ("Faltan US$ X para el objetivo del mes") y nunca presenta lo no atribuido como cumplido.
+
+Un aporte vencido que nadie prepara sigue pendiente y se ve en `/plan`; no se ejecuta, no se descarta y no se reintenta solo.
+
 ## Ensayo local con fixtures
 
 ```sh

@@ -8,6 +8,11 @@
 ### Changed
 - CI suma el job `go` (gofmt, vet y suite offline) en paralelo al job de Node.
 
+## [0.13.0] - 2026-11-29
+
+### Added
+- **Aportes programados y desvío del plan (DIN-52, DIN-49):** la revisión del plan guarda un día de aporte (1–28). Cuando llega, el servidor registra una expectativa por período (`paper_plan_offers`) y nada más: no cotiza, no propone ni compra solo. La expectativa se materializa al guardar el plan, al arrancar y cada 5 minutos, siempre idempotente por período, así que sobrevive a un reinicio sin estado en memoria. `POST /api/v1/paper-plan/offers/{id}/prepare` convierte un aporte vencido en una propuesta por el mismo gate (tope y revisión incluidos), reusa la propuesta pendiente si existe y falla cerrado dejando el aporte visible. El informe suma `shortfallUsd` por revisión y la pantalla lo muestra en lenguaje llano. Ensayo local en Go, `PAPER_PLAN_ENABLED=false` por defecto y sin despliegue.
+
 ## [0.12.0] - 2026-11-29
 
 ### Added

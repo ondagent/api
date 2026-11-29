@@ -113,6 +113,17 @@ func (a *App) startSweepers() {
 			a.ExpireStaleConfirmations(0)
 		}()
 	})
+	var stop3 func()
+	if a.paperPlanEnabled() {
+		func() {
+			defer func() { _ = recover() }()
+			a.RecordPlanOffers(time.Now().UTC())
+		}()
+		stop3 = every(300000, func() {
+			defer func() { _ = recover() }()
+			a.RecordPlanOffers(time.Now().UTC())
+		})
+	}
 	stop2 := every(300000, func() {
 		func() {
 			defer func() { _ = recover() }()
@@ -120,6 +131,9 @@ func (a *App) startSweepers() {
 		}()
 	})
 	a.stopSweepers = []func(){stop1, stop2}
+	if stop3 != nil {
+		a.stopSweepers = append(a.stopSweepers, stop3)
+	}
 	func() {
 		defer func() { _ = recover() }()
 		a.CleanupExpiredDemo("")
@@ -192,6 +206,8 @@ func (a *App) Handler() http.Handler {
 		register("POST "+planBase, a.wrapErr(a.handlePaperPlan))
 		register("GET "+planBase+"/month", a.wrapErr(a.handlePaperPlan))
 		register("GET "+planBase+"/revisions", a.wrapErr(a.handlePaperPlan))
+		register("GET "+offerPath, a.wrapErr(a.handlePlanOffers))
+		register("POST "+offerPath+"/{id}/prepare", a.wrapErr(a.handleOfferPrepare))
 	}
 	register("GET /api/v1/settings/mcp-tokens", a.wrapErr(a.handleListSettings))
 	register("POST /api/v1/settings/mcp-tokens", a.wrapErr(a.handleCreateToken))

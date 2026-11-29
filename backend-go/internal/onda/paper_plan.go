@@ -35,6 +35,10 @@ CREATE TABLE IF NOT EXISTS paper_plan_requests (
   id INTEGER PRIMARY KEY, user_id TEXT NOT NULL, request_id TEXT NOT NULL,
   revision_id INTEGER NOT NULL, created_at TEXT NOT NULL, UNIQUE(user_id, request_id)
 );
+CREATE TABLE IF NOT EXISTS paper_plan_offers (
+  id INTEGER PRIMARY KEY, user_id TEXT NOT NULL, period TEXT NOT NULL, revision_id INTEGER NOT NULL,
+  due_date TEXT NOT NULL, amount_cents INTEGER NOT NULL, created_at TEXT NOT NULL, UNIQUE(user_id, period)
+);
 `
 
 // initPlanSchema creates the plan tables once per boot. The statements are
@@ -47,7 +51,14 @@ func (a *App) initPlanSchema() error {
 	for attempt := 1; ; attempt++ {
 		_, err := a.db.Exec(planSchema)
 		if err == nil {
-			return nil
+			var hasDay int
+			if err := a.db.QueryRow("SELECT COUNT(*) FROM pragma_table_info('paper_plan_revisions') WHERE name='contribution_day'").Scan(&hasDay); err != nil {
+				return err
+			}
+			if hasDay == 0 {
+				_, err = a.db.Exec("ALTER TABLE paper_plan_revisions ADD COLUMN contribution_day INTEGER")
+			}
+			return err
 		}
 		if !isBusy(err) {
 			return err
@@ -66,27 +77,31 @@ func (a *App) initPlanSchema() error {
 }
 
 type planRevision struct {
-	id, cents, capBps      int64
+	id, cents, capBps, day int64
 	effective, target, cap string
 }
 
 func (p planRevision) json() JObj {
 	var cap any
 	if p.cap != "" {
-		cap = O(F("symbol", p.cap), F("bps", p.capBps))
+		cap = O(F("symbol", p.cap), F("bps", float64(p.capBps)))
 	}
-	return O(F("revision", p.id), F("effectiveAt", p.effective), F("targetSymbol", p.target),
-		F("monthlyUsd", big.NewRat(p.cents, 100).FloatString(2)), F("cap", cap))
+	var day any
+	if p.day > 0 {
+		day = float64(p.day)
+	}
+	return O(F("revision", float64(p.id)), F("effectiveAt", p.effective), F("targetSymbol", p.target),
+		F("monthlyUsd", big.NewRat(p.cents, 100).FloatString(2)), F("cap", cap), F("contributionDay", day))
 }
 
-const planColumns = "id,effective_at,target_symbol,monthly_cents,COALESCE(cap_symbol,'') AS cap_symbol,COALESCE(cap_bps,0) AS cap_bps"
+const planColumns = "id,effective_at,target_symbol,monthly_cents,COALESCE(cap_symbol,'') AS cap_symbol,COALESCE(cap_bps,0) AS cap_bps,COALESCE(contribution_day,0) AS contribution_day"
 
 func planFromRow(r *Row) planRevision {
 	if r == nil {
 		return planRevision{}
 	}
 	return planRevision{id: r.Int("id"), effective: r.Str("effective_at"), target: r.Str("target_symbol"),
-		cents: r.Int("monthly_cents"), cap: r.Str("cap_symbol"), capBps: r.Int("cap_bps")}
+		cents: r.Int("monthly_cents"), cap: r.Str("cap_symbol"), capBps: r.Int("cap_bps"), day: r.Int("contribution_day")}
 }
 
 func (a *App) activePlan(userID string) (p planRevision, err error) {
@@ -155,7 +170,7 @@ func (a *App) handlePaperPlan(w http.ResponseWriter, r *http.Request) error {
 	if !ok {
 		return errAlreadyWritten
 	}
-	invalid := makeErr("PLAN_INVALID", "Ingresá un objetivo en USD con hasta dos decimales, un activo del registry y, si querés, un límite entre 0% y 100%.", 422)
+	invalid := makeErr("PLAN_INVALID", "Ingresá un objetivo en USD con hasta dos decimales, un activo del registry, un límite entre 0% y 100% si lo usás y un día de aporte entre 1 y 28 si programás aportes.", 422)
 	target, _ := bodyField(body, "targetSymbol").(string)
 	amount, _ := bodyField(body, "monthlyUsd").(string)
 	expected, hasExpected := bodyField(body, "expectedRevision").(float64)
@@ -179,20 +194,31 @@ func (a *App) handlePaperPlan(w http.ResponseWriter, r *http.Request) error {
 		}
 		capSymbol, capBps = symbol, int64(bps)
 	}
+	var day int64
+	if raw := bodyField(body, "contributionDay"); raw != nil {
+		n, ok := raw.(float64)
+		if !ok || n < 0 || n > 28 || n != math.Trunc(n) {
+			return invalid
+		}
+		day = int64(n)
+	}
 	effective := time.Now().UTC().Format(planTimeLayout)
 	requestID, _ := bodyField(body, "requestId").(string)
 	if requestID != "" && !planRequestPattern.MatchString(requestID) {
 		return invalid
 	}
-	p, err = a.savePlan(ctx.userID, target, effective, cents.Num().Int64(), capSymbol, capBps, int64(expected), requestID)
+	p, err = a.savePlan(ctx.userID, target, effective, cents.Num().Int64(), capSymbol, capBps, day, int64(expected), requestID)
 	if err != nil {
+		return err
+	}
+	if _, err := a.recordPlanOffer(ctx.userID, p.id, p.cents, p.day, time.Now().UTC()); err != nil {
 		return err
 	}
 	writeJSON(w, 200, O(F("mode", "paper"), F("plan", p.json())))
 	return nil
 }
 
-func (a *App) savePlan(userID, target, effective string, cents int64, capSymbol, capBps any, expected int64, requestID string) (planRevision, error) {
+func (a *App) savePlan(userID, target, effective string, cents int64, capSymbol, capBps any, day, expected int64, requestID string) (planRevision, error) {
 	replay := func() (planRevision, bool, error) {
 		if requestID == "" {
 			return planRevision{}, false, nil
@@ -224,9 +250,9 @@ func (a *App) savePlan(userID, target, effective string, cents int64, capSymbol,
 		return planRevision{}, err
 	}
 	defer tx.Rollback()
-	res, err := tx.Exec(`INSERT INTO paper_plan_revisions(user_id,effective_at,target_symbol,monthly_cents,cap_symbol,cap_bps)
-		SELECT ?,?,?,?,?,? WHERE COALESCE((SELECT MAX(id) FROM paper_plan_revisions WHERE user_id=?),0)=?`,
-		userID, effective, target, cents, capSymbol, capBps, userID, expected)
+	res, err := tx.Exec(`INSERT INTO paper_plan_revisions(user_id,effective_at,target_symbol,monthly_cents,cap_symbol,cap_bps,contribution_day)
+		SELECT ?,?,?,?,?,?,? WHERE COALESCE((SELECT MAX(id) FROM paper_plan_revisions WHERE user_id=?),0)=?`,
+		userID, effective, target, cents, capSymbol, capBps, day, userID, expected)
 	if err != nil {
 		return planRevision{}, err
 	}
@@ -365,7 +391,7 @@ func (a *App) paperPlanCheck(userID, walletID, symbol, side string, q *Row, p pl
 	bal[out].Add(bal[out], output)
 	cash := new(big.Rat).SetFrac(bal[USDC.Mint], big.NewInt(1000000)).FloatString(6)
 	if p.cap == "" {
-		return O(F("revision", p.id), F("reason", "no_cap"), F("cashAfterUsdc", cash)), nil
+		return O(F("revision", float64(p.id)), F("reason", "no_cap"), F("cashAfterUsdc", cash)), nil
 	}
 	if BySymbol(p.cap) == nil || p.capBps < 0 || p.capBps > 10000 {
 		return nil, unavailable
@@ -424,14 +450,14 @@ func (a *App) paperPlanCheck(userID, walletID, symbol, side string, q *Row, p pl
 	}
 	if bps.Cmp(big.NewRat(p.capBps, 1)) > 0 {
 		err := makeErr("PLAN_CAP_EXCEEDED", fmt.Sprintf("La propuesta dejaría %s en %.2f%% del portfolio paper (límite: %.2f%%).", p.cap, float64(shown.Int64())/100, float64(p.capBps)/100), 422)
-		err.Details = O(F("symbol", p.cap), F("projectedBps", shown.Int64()), F("capBps", p.capBps))
+		err.Details = O(F("symbol", p.cap), F("projectedBps", float64(shown.Int64())), F("capBps", float64(p.capBps)))
 		return nil, err
 	}
 	if !activeQuote(q) {
 		return nil, makeErr("QUOTE_EXPIRED", "La quote venció. Pedí una cotización nueva.", 409)
 	}
-	return O(F("revision", p.id), F("reason", "within_cap"), F("symbol", p.cap),
-		F("projectedBps", shown.Int64()), F("capBps", p.capBps), F("cashAfterUsdc", cash)), nil
+	return O(F("revision", float64(p.id)), F("reason", "within_cap"), F("symbol", p.cap),
+		F("projectedBps", float64(shown.Int64())), F("capBps", float64(p.capBps)), F("cashAfterUsdc", cash)), nil
 }
 
 func (a *App) planDecision(c *Row) any {
