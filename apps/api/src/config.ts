@@ -43,9 +43,18 @@ export const config = {
     return "DELETE";
   })(),
   mcpTokenTtlDays: 90,
+  // DIN-44: sesión demo efímera de un clic (paper). Apagada por defecto: sin la env, las rutas /api/v1/demo/* responden 404.
+  // DIN-44: detrás de un ingress (Azure Container Apps) req.ip es el proxy; con TRUST_PROXY=true el rate limit por IP usa X-Forwarded-For.
+  trustProxy: process.env.TRUST_PROXY === "true",
+  demoModeEnabled: process.env.DEMO_MODE_ENABLED === "true",
+  demoTtlHours: Number(process.env.DEMO_TTL_HOURS || 24),
+  demoFundsUsd: 1000,
+  demoPerIpPerHour: Number(process.env.DEMO_PER_IP_PER_HOUR || 3),
+  demoMaxActive: Number(process.env.DEMO_MAX_ACTIVE || 200),
+  demoMaxTokens: 1,
   // Roadmap 1.1 (DIN-35): SSE. Tick de precios sobre el cache Jupiter de 60s y
   // heartbeat para proxies. Sin env nueva salvo estos dos con default seguro.
   ssePriceTickMs: Number(process.env.SSE_PRICE_TICK_MS || 12000),
   sseHeartbeatMs: Number(process.env.SSE_HEARTBEAT_MS || 20000),
-  serverVersion: "0.9.0",
+  serverVersion: "0.10.0",
 };

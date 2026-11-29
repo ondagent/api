@@ -69,6 +69,8 @@ export function authenticateToken(db: DB, authorization: string | undefined): To
     expirePendingForToken(db, row.id, row.user_id, "expired");
     throw err("UNAUTHORIZED", "Token vencido (90 días). Creá uno nuevo en Settings de Onda.", 401);
   }
+  const demoUntil = (db.prepare("SELECT expires_at FROM demo_users WHERE user_id=?").get(row.user_id) as any)?.expires_at;
+  if (demoUntil && new Date(demoUntil).getTime() <= Date.now()) throw err("UNAUTHORIZED", "La sesión demo venció (24 h).", 401);
   db.prepare("UPDATE mcp_tokens SET last_used_at=? WHERE id=?").run(nowIso(), row.id);
   return { tokenId: row.id, userId: row.user_id, scopes: tokenScopes(row), name: row.name };
 }

@@ -153,7 +153,7 @@ function initSchema(db: DB): void {
   // that actually has to create/alter something takes the write path — and there
   // busy_timeout is what waits for the other revision to release.
   const existing = new Set((db.prepare("SELECT name FROM sqlite_master WHERE type IN ('table','index')").all() as any[]).map((r) => r.name));
-  const required = ["users","sessions","wallets","quotes","confirmations","orders","executions","paper_ledger","one_pending_per_user","audit_log","mcp_tokens","oauth_clients","oauth_grants","oauth_codes","oauth_tokens"];
+  const required = ["users","sessions","wallets","quotes","confirmations","orders","executions","paper_ledger","one_pending_per_user","audit_log","mcp_tokens","oauth_clients","oauth_grants","oauth_codes","oauth_tokens","demo_users"];
   const confCols = db.prepare("PRAGMA table_info(confirmations)").all() as any[];
   if (required.every((n) => existing.has(n)) && confCols.some((c) => c.name === "proposed_via")) return;
   // Idempotent by construction (IF NOT EXISTS everywhere + column-presence check), so a
@@ -174,6 +174,7 @@ CREATE TABLE IF NOT EXISTS oauth_clients(client_id TEXT PRIMARY KEY,client_name 
 CREATE TABLE IF NOT EXISTS oauth_grants(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,client_id TEXT NOT NULL,scopes TEXT NOT NULL,resource TEXT NOT NULL,created_at TEXT NOT NULL,expires_at TEXT NOT NULL,last_used_at TEXT,revoked_at TEXT);
 CREATE TABLE IF NOT EXISTS oauth_codes(code_hash TEXT PRIMARY KEY,client_id TEXT NOT NULL,user_id TEXT NOT NULL,redirect_uri TEXT NOT NULL,code_challenge TEXT NOT NULL,scopes TEXT NOT NULL,resource TEXT NOT NULL,expires_at TEXT NOT NULL,used_at TEXT,grant_id TEXT);
 CREATE TABLE IF NOT EXISTS oauth_tokens(token_hash TEXT PRIMARY KEY,grant_id TEXT NOT NULL,kind TEXT NOT NULL,expires_at TEXT NOT NULL,used_at TEXT);
+CREATE TABLE IF NOT EXISTS demo_users(user_id TEXT PRIMARY KEY,expires_at TEXT NOT NULL,created_at TEXT NOT NULL);
 `);
   const cols2 = db.prepare("PRAGMA table_info(confirmations)").all() as any[];
   if (!cols2.some((c) => c.name === "proposed_via")) db.exec("ALTER TABLE confirmations ADD COLUMN proposed_via TEXT");

@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-11-29
+
+### Added
+- **Demo del producto, un clic y sin registro (refs DIN-44, alcance demo interna):** botón "Probar sin registrarme" que crea un usuario efímero (`demo-…@demo.onda.invalid`, sin contraseña, no puede hacer login ni registrarse con ese dominio) con una paper wallet y US$ 1.000 USDC paper, la misma cookie de sesión que un login normal y un banner visible "Demo · paper". Vence a las 24 h (`DEMO_TTL_HOURS`): la sesión y sus tokens MCP dejan de servir y un barrido cada 5 minutos borra usuario, wallet, ledger, quotes, confirmaciones, órdenes y tokens (el audit log encadenado se conserva sin datos personales). Rate limit por IP (`DEMO_PER_IP_PER_HOUR`, default 3), tope global de sesiones activas (`DEMO_MAX_ACTIVE`, default 200 → 503) y un solo token MCP activo por demo; las demos no autorizan clientes OAuth. Detrás de `DEMO_MODE_ENABLED` (default `false`: `POST /api/v1/demo/session` responde 404 y `/health` informa `demoModeEnabled`). Con `TRUST_PROXY=true` el límite por IP usa `X-Forwarded-For` (necesario detrás del ingress de Azure). `EXECUTION_ENABLED` no se toca.
+- **Tour guiado de primera vez (ES/EN):** 5 pasos (pedir en el chat, cotización y tarjeta, deslizar para firmar, recibo y saldo, ficha del activo y agente) con Saltar, Esc, foco accesible y "Ver tour" para repetirlo.
+- **Panel "Conectá tu agente":** crea el token con un clic y arma bloques copy-paste para Claude Desktop (`mcp-remote`), Cursor y curl con la URL real de `/mcp` y el token de una sola vez; "Probar conexión" (`POST /api/v1/settings/mcp-test`) llama `tools/list` desde el servidor y muestra cuántas herramientas respondió. Verifica el token y el MCP de Onda, no el cliente del usuario.
+- **Prompts sugeridos en el chat (español primero)** y un intent determinístico de ficha: "dame la ficha de NVDAx" abre la ficha del activo (precio en vivo de Jupiter), sin cotizar ni crear confirmación. El parser ahora también reconoce el ticker `NVDAx`/`SPYx`/`AAPLx`.
+
+### Changed
+- Tabla nueva `demo_users` (migración idempotente, no toca `users`). `/api/v1/me` devuelve `demo` con el vencimiento.
+
 ## [0.9.0] - 2026-11-28
 
 ### Added

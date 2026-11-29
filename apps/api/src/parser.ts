@@ -1,5 +1,5 @@
 // Parser determinístico (spec 03): backend es la autoridad. Alias map cerrado, números es-AR.
-export interface ParsedIntent { kind: "buy" | "sell" | "portfolio" | "balance" | "clarify" | "unknown" | "out_of_registry"; symbol?: string; amountUsd?: number; needsAmount?: boolean; needsAsset?: boolean; rawAsset?: string; }
+export interface ParsedIntent { kind: "buy" | "sell" | "portfolio" | "balance" | "clarify" | "unknown" | "out_of_registry" | "asset_info"; symbol?: string; amountUsd?: number; needsAmount?: boolean; needsAsset?: boolean; rawAsset?: string; }
 const ALIASES: [RegExp, string][] = [
   [/\bs\s*&\s*p\s*500\b|\bsp500\b|\bspy\b|el [ií]ndice/i, "SPYx"],
   [/\bapple\b|\baapl\b|la manzana/i, "AAPLx"],
@@ -25,7 +25,8 @@ export function parseIntent(raw: string): ParsedIntent {
   if (/cu[aá]nto tengo|saldo|cuanto tengo/i.test(text)) return { kind: "balance" };
   if (/portfolio|portafolio|posiciones|mis inversiones/i.test(text)) return { kind: "portfolio" };
   let symbol: string | undefined;
-  for (const [re, sym] of ALIASES) if (re.test(text)) { symbol = sym; break; }
+  for (const [re, sym] of ALIASES) if (re.test(text) || new RegExp("\\b" + sym + "\\b", "i").test(text)) { symbol = sym; break; }
+  if (symbol && /\bfichas?\b|\bdetalles?\b|\binfo(?:rmaci[oó]n)?\b|\bqu[eé] es\b/i.test(text) && !/\binvert[ií]|\bcompr|\bvend/i.test(text)) return { kind: "asset_info", symbol };
   const isSell = /\bvende|\bvender|\bvend[eé]\b/i.test(text);
   const isBuy = /\binvert[ií]|\bcompr|\bmetele|\bpone|\bponé/i.test(text);
   // Activo fuera del registry: palabra capitalizada desconocida tras preposición (heurística conservadora)

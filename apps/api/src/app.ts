@@ -12,6 +12,7 @@ import { createConfirmation, createQuote, effectiveExpiry, err, executeConfirmat
 import { issueToken, listTokens, revokeToken } from "./mcp-tokens.js";
 import { registerMcp, mcpRateLimit } from "./mcp.js";
 import { listGrants, registerOAuth, revokeGrant } from "./oauth.js";
+import { createDemoUser, cleanupExpiredDemo, demoExpiry, isDemoEmail } from "./demo.js";
 import { allAssetInfo, assetInfoFor } from "./asset-info-service.js";
 import { hub, quoteSnapshot, startPriceTicker } from "./events.js";
 import { REGISTRY } from "./registry.js";
@@ -24,7 +25,7 @@ declare module "fastify" { interface FastifyRequest { user?: any; session?: any;
 const quotesPerHour = { count: 0, reset: Date.now() + 3600000 };
 export async function buildApp(dbPath = config.databasePath) {
   const db = openDb(dbPath);
-  const app = Fastify({ logger: false });
+  const app = Fastify({ logger: false, trustProxy: config.trustProxy });
   await app.register(cookie); await app.register(cors, { origin: true, credentials: true });
   app.decorateRequest("db", null as any);
   app.addContentTypeParser("application/json", { parseAs: "string" }, (_req: any, body: string, done: any) => { try { done(null, body ? JSON.parse(body) : {}); } catch (e) { done(e); } });
@@ -40,7 +41,10 @@ export async function buildApp(dbPath = config.databasePath) {
   startPriceTicker(config.ssePriceTickMs);
   const expirySweeper = setInterval(() => { try { expireStaleConfirmations(db); } catch {} }, 5000);
   if (typeof (expirySweeper as any).unref === "function") (expirySweeper as any).unref();
-  app.get("/health", async () => ({ ok: true, version: config.serverVersion, executionEnabled: config.executionEnabled, agentMode: config.agentMode, mcpEnabled: config.mcpEnabled, mcpContractVersion: config.mcpContractVersion, sseEnabled: true }));
+  const demoSweeper = setInterval(() => { try { cleanupExpiredDemo(db); } catch {} }, 300000);
+  if (typeof (demoSweeper as any).unref === "function") (demoSweeper as any).unref();
+  try { cleanupExpiredDemo(db); } catch {}
+  app.get("/health", async () => ({ ok: true, version: config.serverVersion, executionEnabled: config.executionEnabled, agentMode: config.agentMode, mcpEnabled: config.mcpEnabled, mcpContractVersion: config.mcpContractVersion, sseEnabled: true, demoModeEnabled: config.demoModeEnabled }));
 
   // Roadmap 1.1 (DIN-35): SSE con la MISMA sesión web (cookie HttpOnly).
   // GET no muta estado, así que no exige CSRF (el codebase lo exige en POST).
@@ -78,6 +82,8 @@ export async function buildApp(dbPath = config.databasePath) {
     if (!s || new Date(s.expires_at).getTime() < Date.now()) throw err("UNAUTHORIZED", "Sesión vencida", 401);
     req.session = s; req.user = db.prepare("SELECT id,email FROM users WHERE id=?").get(s.user_id);
     if (!req.user) throw err("UNAUTHORIZED", "Usuario no encontrado", 401);
+    req.demoExpiresAt = demoExpiry(db, req.user.id);
+    if (req.demoExpiresAt && new Date(req.demoExpiresAt).getTime() <= Date.now()) { try { cleanupExpiredDemo(db); } catch {} throw err("UNAUTHORIZED", "La sesión demo venció", 401); }
   }
   function csrf(req: any) { const t = req.headers["x-csrf-token"]; if (!t || t !== req.session.csrf_token) throw err("CSRF_INVALID", "Token CSRF inválido", 403); }
   const rate = new Map<string, { n: number; reset: number }>();
@@ -86,6 +92,7 @@ export async function buildApp(dbPath = config.databasePath) {
   app.post("/api/v1/auth/register", async (req: any, reply) => {
     try {
       const { email, password } = req.body || {};
+      if (email && isDemoEmail(String(email))) throw err("VALIDATION", "Ese dominio está reservado para la demo", 422);
       if (!email || !password || String(password).length < 8) throw err("VALIDATION", "Email y contraseña (mín. 8) requeridos", 422);
       const hash = await argon2.hash(String(password));
       const u = { id: id(), email: String(email).toLowerCase(), created: nowIso() };
@@ -97,7 +104,7 @@ export async function buildApp(dbPath = config.databasePath) {
     try {
       const { email, password } = req.body || {};
       const u = db.prepare("SELECT * FROM users WHERE email=?").get(String(email || "").toLowerCase()) as any;
-      if (!u || !(await argon2.verify(u.password_hash, String(password || "")))) throw err("INVALID_CREDENTIALS", "Credenciales inválidas", 401);
+      if (!u || isDemoEmail(u.email) || !(await argon2.verify(u.password_hash, String(password || "")))) throw err("INVALID_CREDENTIALS", "Credenciales inválidas", 401);
       const sid = randomBytes(32).toString("hex"); const csrfToken = randomBytes(32).toString("hex");
       const expires = new Date(Date.now() + 8 * 3600000).toISOString();
       db.prepare("INSERT INTO sessions VALUES(?,?,?,?,?)").run(sid, u.id, csrfToken, expires, nowIso());
@@ -106,13 +113,38 @@ export async function buildApp(dbPath = config.databasePath) {
     } catch (e) { return replyErr(reply, e); }
   });
   app.post("/api/v1/auth/logout", async (req: any, reply) => { try { auth(req); csrf(req); db.prepare("DELETE FROM sessions WHERE id=?").run(req.session.id); reply.clearCookie("session", { path: "/" }); return { ok: true }; } catch (e) { return replyErr(reply, e); } });
-  app.get("/api/v1/me", async (req: any, reply) => { try { auth(req); return { id: req.user.id, email: req.user.email, csrfToken: req.session.csrf_token }; } catch (e) { return replyErr(reply, e); } });
+  app.get("/api/v1/me", async (req: any, reply) => { try { auth(req); return { id: req.user.id, email: req.user.email, csrfToken: req.session.csrf_token, demo: req.demoExpiresAt ? { expiresAt: req.demoExpiresAt } : null }; } catch (e) { return replyErr(reply, e); } });
 
   app.get("/api/v1/settings/mcp-tokens", async (req: any, reply) => { try { auth(req); return { items: listTokens(db, req.user.id), grants: config.mcpOauthEnabled ? listGrants(db, req.user.id) : [], mcpOauthEnabled: config.mcpOauthEnabled, mcpEnabled: config.mcpEnabled, mcpEndpoint: config.mcpEnabled ? `${config.publicBaseUrl}/mcp` : null, expiresInDays: config.mcpTokenTtlDays }; } catch (e) { return replyErr(reply, e); } });
-  app.post("/api/v1/settings/mcp-tokens", async (req: any, reply) => { try { auth(req); csrf(req); const { token, secret } = issueToken(db, req.user.id, req.body?.name, req.body?.scopes); return reply.code(201).send({ ...token, token: secret, secret }); } catch (e) { return replyErr(reply, e); } });
+  app.post("/api/v1/settings/mcp-tokens", async (req: any, reply) => { try { auth(req); csrf(req);
+    if (req.demoExpiresAt && listTokens(db, req.user.id).filter((t) => !t.revokedAt).length >= config.demoMaxTokens) throw err("DEMO_TOKEN_CAP", "La demo permite un solo token de agente. Revocá el actual para crear otro.", 409);
+    const { token, secret } = issueToken(db, req.user.id, req.body?.name, req.body?.scopes); return reply.code(201).send({ ...token, token: secret, secret }); } catch (e) { return replyErr(reply, e); } });
   app.delete("/api/v1/settings/mcp-tokens/:id", async (req: any, reply) => { try { auth(req); csrf(req); return revokeToken(db, req.user.id, req.params.id); } catch (e) { return replyErr(reply, e); } });
   app.post("/api/v1/settings/mcp-tokens/:id/revoke", async (req: any, reply) => { try { auth(req); csrf(req); return revokeToken(db, req.user.id, req.params.id); } catch (e) { return replyErr(reply, e); } });
 
+  app.post("/api/v1/settings/mcp-test", async (req: any, reply) => {
+    try {
+      auth(req); csrf(req); rateLimit(`mcp-test:${req.user.id}`, 10, 60000);
+      if (!config.mcpEnabled) throw err("MCP_DISABLED", "El servidor MCP está apagado en este entorno", 409);
+      const token = String(req.body?.token || "");
+      const r = await app.inject({ method: "POST", url: "/mcp", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json, text/event-stream" }, payload: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }) });
+      const body = r.json() as any;
+      if (r.statusCode !== 200 || !Array.isArray(body?.result?.tools)) return { ok: false, status: r.statusCode, error: body?.error?.message || "Respuesta inesperada del MCP" };
+      return { ok: true, endpoint: `${config.publicBaseUrl}/mcp`, count: body.result.tools.length, tools: body.result.tools.map((t: any) => ({ name: t.name, description: String(t.description || "").slice(0, 140) })) };
+    } catch (e) { return replyErr(reply, e); }
+  });
+  app.post("/api/v1/demo/session", async (req: any, reply) => {
+    try {
+      if (!config.demoModeEnabled) return reply.code(404).send({ error: { code: "NOT_FOUND", message: "Not found" } });
+      rateLimit(`demo:${req.ip}`, config.demoPerIpPerHour, 3600000);
+      const d = createDemoUser(db);
+      const sid = randomBytes(32).toString("hex"); const csrfToken = randomBytes(32).toString("hex");
+      const maxAge = config.demoTtlHours * 3600;
+      db.prepare("INSERT INTO sessions VALUES(?,?,?,?,?)").run(sid, d.userId, csrfToken, d.expires, nowIso());
+      reply.setCookie("session", sid, { httpOnly: true, sameSite: "lax", path: "/", maxAge });
+      return reply.code(201).send({ id: d.userId, email: d.email, csrfToken, demo: { expiresAt: d.expires, fundsUsd: config.demoFundsUsd, mode: "paper" } });
+    } catch (e) { return replyErr(reply, e); }
+  });
   app.delete("/api/v1/settings/mcp-grants/:id", async (req: any, reply) => { try { auth(req); csrf(req); return revokeGrant(db, req.user.id, req.params.id); } catch (e) { return replyErr(reply, e); } });
 
   app.post("/api/v1/wallets", async (req: any, reply) => {
@@ -163,6 +195,7 @@ export async function buildApp(dbPath = config.databasePath) {
         const pos = p.positions.length ? p.positions.map((x: any) => `${x.symbol}: ${x.amount.toFixed(6)} (≈ ${(x.usdValue ?? 0).toFixed(2)} USD, paper)`).join(" · ") : "sin posiciones paper";
         return { reply: `Tenés ${p.paperUsdc.toFixed(2)} USDC paper. Posiciones: ${pos}. Wallet real del agente (solo lectura): ${p.real?.sol ?? "?"} SOL.`, portfolio: p, mode: "paper" };
       }
+      if (intent.kind === "asset_info") { const t = bySymbol(intent.symbol!)!; return { reply: `Te abro la ficha de ${t.human} (${t.symbol}): precio en vivo de Jupiter y datos del activo. Es información, no una recomendación.`, assetSheet: t.symbol, mode: "paper" }; }
       if (intent.kind === "out_of_registry") return { reply: `Hoy puedo operar S&P 500 (SPYx), Apple (AAPLx) y Nvidia (NVDAx). ${intent.rawAsset} no está en el registry.`, mode: "paper" };
       if (intent.kind === "clarify") {
         if (intent.needsAmount) return { reply: `¿Cuánto querés ${intent.symbol ? "invertir" : "operar"}${intent.symbol ? ` en ${bySymbol(intent.symbol!)!.human}` : ""}? Por ejemplo: 10 USD.`, mode: "paper" };
@@ -234,7 +267,7 @@ export async function buildApp(dbPath = config.databasePath) {
   app.get("/api/v1/portfolio", async (req: any, reply) => { try { auth(req); return await portfolioFor(db, req.user.id); } catch (e) { return replyErr(reply, e); } });
   app.get("/api/v1/transactions", async (req: any, reply) => { try { auth(req); const rows = db.prepare("SELECT * FROM confirmations WHERE user_id=? ORDER BY created_at DESC LIMIT 50").all(req.user.id) as any[]; return { items: rows.map((c) => ({ id: c.id, type: c.side, symbol: c.symbol, amountUsd: c.side === "buy" ? Number(c.amount_in_atomic) / 1e6 : null, status: c.status, mode: c.mode, txSignature: null, createdAt: c.created_at })) }; } catch (e) { return replyErr(reply, e); } });
 
-  registerOAuth(app as any, db, { auth, csrf });
+  registerOAuth(app as any, db, { auth: (req: any) => { auth(req); if (req.demoExpiresAt) throw err("FORBIDDEN", "La demo no autoriza clientes OAuth", 403); }, csrf });
   registerMcp(app as any, db, { checkQuoteBudget, rateLimitMcp: mcpRateLimit });
 
   if (process.env.SERVE_WEB === "true") {
