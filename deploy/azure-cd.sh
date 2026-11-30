@@ -99,7 +99,7 @@ rollback() {
   local rc=$?
   trap - ERR
   set +e
-  log "failure (exit $rc); restoring $prev"
+  log "failure (exit $rc); restoring $prev (if $prev ever restarts on a migrated schema it fails closed: see deploy/README.md, Database migrations and rollback)"
   if [[ "$shifted" == true ]]; then
     az_app ingress traffic set --revision-weight "$prev=100" -o none
   fi

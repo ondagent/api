@@ -54,6 +54,14 @@ Use **Prepare release candidate** in Actions from `main`, or use the same script
 
 **One-time setup (already done by whoever created the Azure identity):** environment `production` (deployments only from `main`), variables `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` (identifiers, not secrets) and `ONDA_BASELINE_API_SHA`. To require a human approval, add a required reviewer to the `production` environment (Settings, Environments, production, Required reviewers); the deploy job then waits, and the plan job keeps retrying every 30 minutes without piling up (pending runs replace each other).
 
+### Database migrations and rollback
+
+The automatic rollback in `azure-cd.sh` only moves traffic between revisions. It knows nothing about the schema, so it is only as good as the previous revision's ability to keep running on the current schema:
+
+- A revision checks `schema_migrations` once, at boot, and refuses a schema that is not exactly its `ExpectedPostgresSchemaVersion`. After a migration, the previous revision keeps serving only as long as its replica is not restarted; any restart, crash or scale-out of it fails closed. Apply a migration, deploy and verify in one short window, and do not leave a migrated schema running on the old revision.
+- If the new revision fails after traffic moved and the previous one is still up, the automatic rollback restores it. If the previous revision has to be restarted, revert the schema first with `deploy/rollback/<from>-to-<to>.sql` as the administrator role, with no revision writing, then start the previous revision. The 0003 to 0001 script was rehearsed on a PITR copy of production (migrate, old binary fails closed, revert, old binary boots, migrate again, new binary boots; row counts unchanged) and destroys what the new version stored in the columns it added.
+- Before applying a migration to production, check what its new constraints need (0003 adds unique indexes on executions(order_id) and on phantom-connect wallets per user and address, so duplicates must be zero) with read-only counts.
+
 **Roll back by hand:** `az containerapp ingress traffic set -n onda -g rg-agent-trading-preview --revision-weight <previous-revision>=100`; if that revision was deactivated, `az containerapp revision activate` it first. Do not reactivate a revision on a different data store than the live one.
 
 ## Production gate and rollback (operator runbook; manual path)
