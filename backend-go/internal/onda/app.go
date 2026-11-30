@@ -503,9 +503,10 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	sid := hexSecret(32)
 	csrfToken := hexSecret(32)
-	expires := isoMs(NowMs() + 8*3600000)
+	const maxAge = 8 * 3600
+	expires := isoMs(NowMs() + maxAge*1000)
 	_, _ = a.db.Exec("INSERT INTO sessions VALUES(?,?,?,?,?)", sid, u.Str("id"), csrfToken, expires, NowIso())
-	setSessionCookie(w, sid, 8*3600)
+	a.writeSessionCookie(w, sid, fmt.Sprintf("Max-Age=%d", maxAge))
 	payload := O(F("id", u.Str("id")), F("email", u.Str("email")), F("csrfToken", csrfToken))
 	if a.paperPlanEnabled() {
 		payload = append(payload, F("paperPlanVersion", 1))
@@ -520,13 +521,13 @@ func nz(v any) any {
 	return v
 }
 
-func setSessionCookie(w http.ResponseWriter, sid string, maxAge int) {
-	h := fmt.Sprintf("session=%s; Max-Age=%d; Path=/; HttpOnly; SameSite=Lax", sid, maxAge)
-	w.Header().Add("Set-Cookie", h)
-}
-
-func clearSessionCookie(w http.ResponseWriter) {
-	w.Header().Add("Set-Cookie", "session=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=Lax")
+func (a *App) writeSessionCookie(w http.ResponseWriter, value, lifetime string) {
+	cookie := SESSION_COOKIE + "=" + value + "; " + lifetime + "; Path=/; HttpOnly; SameSite=Lax"
+	publicURL, err := url.Parse(a.cfg.PublicBaseURL)
+	if err == nil && publicURL.Scheme == "https" && publicURL.Hostname() != "" {
+		cookie += "; Secure"
+	}
+	w.Header().Add("Set-Cookie", cookie)
 }
 
 func (a *App) handleLogout(w http.ResponseWriter, r *http.Request) error {
@@ -538,7 +539,7 @@ func (a *App) handleLogout(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	a.db.Run("DELETE FROM sessions WHERE id=?", ctx.sessionID)
-	clearSessionCookie(w)
+	a.writeSessionCookie(w, "", "Expires=Thu, 01 Jan 1970 00:00:00 GMT")
 	writeJSON(w, 200, O(F("ok", true)))
 	return nil
 }
@@ -741,7 +742,7 @@ func (a *App) handleDemoSession(w http.ResponseWriter, r *http.Request) {
 	csrfToken := hexSecret(32)
 	maxAge := int(a.cfg.DemoTTLHours * 3600)
 	_, _ = a.db.Exec("INSERT INTO sessions VALUES(?,?,?,?,?)", sid, d.UserID, csrfToken, d.Expires, NowIso())
-	setSessionCookie(w, sid, maxAge)
+	a.writeSessionCookie(w, sid, fmt.Sprintf("Max-Age=%d", maxAge))
 	writeJSON(w, 201, O(
 		F("id", d.UserID), F("email", d.Email), F("csrfToken", csrfToken),
 		F("demo", O(F("expiresAt", d.Expires), F("fundsUsd", a.cfg.DemoFundsUSD), F("mode", "paper"))),
