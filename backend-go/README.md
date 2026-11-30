@@ -6,7 +6,7 @@ and [the release runbook](../deploy/README.md) for the supported image and rollb
 
 ## Language and layout
 
-Go 1.24+ (the module declares `go 1.24`; it builds with newer toolchains). Dependencies are
+Go 1.26.11+ (the module declares `go 1.26.11`, the first release with the reported standard-library fixes). Dependencies are
 deliberately small and widely maintained:
 
 | Dependency | Why | CGO |
