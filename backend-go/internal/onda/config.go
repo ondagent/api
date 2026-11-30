@@ -26,6 +26,15 @@ type Config struct {
 	SimulationProofTaker string
 	ExecutionEnabled     bool
 	ExecutionMode        string
+	// ExecutionNetwork is the Solana cluster the signed-execution path reads
+	// and submits to. devnet is the rehearsal network: Jupiter only serves
+	// mainnet, so a devnet run is exercised through cmd/devnet-rehearsal.
+	ExecutionNetwork     string
+	ExecutionPerProposal float64
+	ExecutionDailyCap    float64
+	// ExecutionWaitMs bounds how long POST /submit waits for finality before
+	// answering "processing"; the reconciler finishes it by signature.
+	ExecutionWaitMs      int64
 	AgentMode            string
 	GateTTLMs            int64
 	SlippageBps          int64
@@ -120,6 +129,10 @@ func DefaultConfig() *Config {
 		SimulationProofTaker: envOr("SIMULATION_PROOF_TAKER", "2AQdpHJ2JpcEgPiATUXjQxA8QmafFegfQwSLWSprPicm"),
 		ExecutionEnabled:     os.Getenv("EXECUTION_ENABLED") == "true",
 		ExecutionMode:        envOr("EXECUTION_MODE", "paper"),
+		ExecutionNetwork:     envOr("EXECUTION_NETWORK", networkMainnet),
+		ExecutionPerProposal: numEnv("EXECUTION_PER_PROPOSAL_CAP_USD", 25),
+		ExecutionDailyCap:    numEnv("EXECUTION_DAILY_CAP_USD", 50),
+		ExecutionWaitMs:      int64(numEnv("EXECUTION_WAIT_MS", 15000)),
 		AgentMode:            envOr("AGENT_MODE", "parser"),
 		GateTTLMs:            int64(numEnv("GATE_TTL_MS", 60000)),
 		SlippageBps:          int64(numEnv("SLIPPAGE_BPS", 50)),

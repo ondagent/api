@@ -348,26 +348,34 @@ func TestPaperExecutionPath(t *testing.T) {
 	}
 }
 
+// TestExecutionEnabledFailsClosed: with real execution on, nothing is quoted,
+// confirmed or credited unless it is bound to the user's connected wallet.
+// A confirmation left over from paper mode is refused at the gate, and the
+// paper ledger is never touched.
 func TestExecutionEnabledFailsClosed(t *testing.T) {
-	app, srv, err := ServeTest(t, func(cfg *Config) { cfg.ExecutionEnabled = true })
+	app, srv, err := ServeTest(t, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer app.Close()
 	user := mkUser(t, srv, "failclosed@test.dev")
+	// A paper-mode confirmation, built before execution was turned on.
 	chat := mustParse(t, mustDo(t, srv, "POST", "/api/v1/chat/message", `{"message":"Invertí 10 USD en el S&P 500"}`, user.headers()))
 	confID := strField(ObjGet(chat, "confirmation").(JObj), "id")
 	mustDo(t, srv, "POST", "/api/v1/confirmations/"+confID+"/present", "", user.headers())
-	body := mustDo(t, srv, "POST", "/api/v1/confirmations/"+confID+"/confirm", "", user.headers())
-	done := mustParse(t, body)
-	if s := strField(done, "status"); s != "failed" {
-		t.Fatalf("EXECUTION_ENABLED=true must fail closed; status %q", s)
-	}
-	if msg := strField(done, "message"); !strings.Contains(msg, "EXECUTION_NOT_IMPLEMENTED_IN_MVP") {
-		t.Fatalf("failure message %q must name the fail-closed code", msg)
+	app.cfg.ExecutionEnabled = true
+	st, body := doJSON(t, srv, "POST", "/api/v1/confirmations/"+confID+"/confirm", "", user.headers())
+	if st != 409 || errCode(body) != "WALLET_REQUIRED" {
+		t.Fatalf("confirming a paper-bound confirmation with execution on: %d %s", st, body)
 	}
 	if n := len(app.db.AllRows("SELECT id FROM paper_ledger WHERE kind IN ('paper_buy_debit','paper_buy_credit')")); n != 0 {
 		t.Fatalf("failed execution credited %d ledger rows", n)
+	}
+	if n := len(app.db.AllRows("SELECT id FROM executions")); n != 0 {
+		t.Fatalf("failed execution recorded %d execution rows", n)
+	}
+	if row := app.db.GetRow("SELECT status FROM confirmations WHERE id=?", confID); row.Str("status") == "executed" {
+		t.Fatal("an unbound confirmation was reported as executed")
 	}
 }
 
@@ -380,7 +388,7 @@ func TestNoTransactionFailsWithoutDebit(t *testing.T) {
 	user := mkUser(t, srv, "notx@test.dev")
 	// A quote without transaction_b64 (Jupiter quote-only) must not credit.
 	qid := ID()
-	_, _ = app.db.Exec("INSERT INTO quotes VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+	_, _ = app.db.Exec("INSERT INTO quotes(id,user_id,wallet_id,input_mint,output_mint,amount_in_atomic,quoted_out_atomic,min_out_atomic,slippage_bps,price_impact_pct,request_id,transaction_b64,expires_at,consumed_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
 		qid, user.id, user.walletID, USDC.Mint, Registry[0].Mint, "10000000", "1300000", "1280500",
 		50, 0.04, "req-x", nil, isoMs(NowMs()+30000), nil, NowIso())
 	conf, err := app.CreateConfirmation(user.id, user.walletID, qid, "manual", "SPYx", "buy", nil)

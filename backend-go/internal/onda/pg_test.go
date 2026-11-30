@@ -247,7 +247,7 @@ func writeSyntheticSource(t *testing.T) string {
 	exec("INSERT INTO users VALUES(?,?,?,?)", "u1", "synthetic@test.dev", "$argon2id$v=19$m=65536,t=3,p=4$aaaa$bbbb", ts)
 	exec("INSERT INTO sessions VALUES(?,?,?,?,?)", "s1", "u1", "csrf-synthetic", "2099-01-01T00:00:00.000Z", ts)
 	exec("INSERT INTO wallets VALUES(?,?,?,?,?,?)", "w1", "u1", "paper-ledger", "paper", nil, ts)
-	exec("INSERT INTO quotes VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", "q1", "u1", "w1", "mint-in", "mint-out", "1000000", "98765432109876543210", "98000000000000000000", 50, 0.0001, nil, nil, "2099-01-01T00:00:00.000Z", nil, ts)
+	exec("INSERT INTO quotes(id,user_id,wallet_id,input_mint,output_mint,amount_in_atomic,quoted_out_atomic,min_out_atomic,slippage_bps,price_impact_pct,request_id,transaction_b64,expires_at,consumed_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", "q1", "u1", "w1", "mint-in", "mint-out", "1000000", "98765432109876543210", "98000000000000000000", 50, 0.0001, nil, nil, "2099-01-01T00:00:00.000Z", nil, ts)
 	exec("INSERT INTO confirmations VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
 		"c1", "u1", "w1", "q1", "paper", "executed", "comprar 1 SOL", "Comprar SOL", "mint-in", "mint-out", "SOL", "buy",
 		"1000000", "98765432109876543210", "98000000000000000000", 50, 0.0001, nil, "GENESIS", "abc123", nil, ts,

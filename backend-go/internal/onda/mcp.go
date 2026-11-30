@@ -177,6 +177,7 @@ func (a *App) mcpTools(auth *TokenAuth, client mcpClientInfo) []mcpTool {
 						F("symbol", t.Symbol), F("name", t.Human+" ("+t.Name+")"),
 						F("aliases", t.Aliases), F("mint", t.Mint),
 						F("decimals", float64(t.Decimals)), F("eligible", true),
+						F("eligibility", eligibilityJSON()),
 					))
 				}
 				return O(F("mode", "paper"), F("assets", assets)), nil
@@ -285,9 +286,9 @@ func (a *App) mcpTools(auth *TokenAuth, client mcpClientInfo) []mcpTool {
 				if err := RequireScope(auth, "quote"); err != nil {
 					return nil, err
 				}
-				wallet := paperWalletRow(a, auth.UserID)
-				if wallet == nil {
-					return nil, makeErr("VALIDATION", "El usuario todavía no tiene paper wallet en Onda. Tiene que crearla en la web de Onda antes de cotizar.", 422)
+				walletID, taker, terr := a.mcpQuoteTaker(auth.UserID)
+				if terr != nil {
+					return nil, terr
 				}
 				if err := a.checkQuoteBudget(); err != nil {
 					return nil, err
@@ -301,14 +302,18 @@ func (a *App) mcpTools(auth *TokenAuth, client mcpClientInfo) []mcpTool {
 				if token == nil {
 					return nil, makeErr("VALIDATION", "symbol debe ser uno de: SPYx, AAPLx, NVDAx", 422)
 				}
-				quote, warning, err := a.CreateQuote(auth.UserID, wallet.Str("id"), symbol, amount, "buy")
+				quote, warning, err := a.CreateQuote(QuoteRequest{
+					UserID: auth.UserID, WalletID: walletID, Symbol: symbol,
+					AmountUSD: amount, Side: "buy", Taker: taker, Mode: a.execMode(),
+				})
 				if err != nil {
 					return nil, err
 				}
 				quotedOut := atomicToFloat(quote.Str("quoted_out_atomic"), token.Decimals)
 				minOut := atomicToFloat(quote.Str("min_out_atomic"), token.Decimals)
 				out := O(
-					F("mode", "paper"), F("quoteId", quote.Str("id")), F("symbol", symbol),
+					F("mode", a.execMode()), F("quoteId", quote.Str("id")), F("symbol", symbol),
+					F("gas", quoteGas(quote).JSON()),
 					F("name", token.Human+" ("+token.Name+")"), F("amountInUsd", amount),
 					F("quotedOut", quotedOut), F("quotedOutAtomic", quote.Str("quoted_out_atomic")),
 					F("minOut", minOut), F("minOutAtomic", quote.Str("min_out_atomic")),
