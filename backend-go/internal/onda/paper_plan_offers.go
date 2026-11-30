@@ -180,7 +180,10 @@ func (a *App) handleOfferPrepare(w http.ResponseWriter, r *http.Request) error {
 		return makeErr("PLAN_DATA_UNAVAILABLE", "No se pudo verificar el aporte: falta el plan o la wallet paper.", 422)
 	}
 	amount := float64(offer.Int("amount_cents")) / 100
-	quote, _, err := a.CreateQuote(ctx.userID, wallet.Str("id"), revision.target, amount, "buy")
+	quote, _, err := a.CreateQuote(QuoteRequest{
+		UserID: ctx.userID, WalletID: wallet.Str("id"), Symbol: revision.target,
+		AmountUSD: amount, Side: "buy", Taker: a.cfg.AgentWallet, Mode: execModePaper,
+	})
 	if err != nil {
 		return err
 	}

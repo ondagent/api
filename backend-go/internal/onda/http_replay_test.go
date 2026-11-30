@@ -46,6 +46,91 @@ var (
 	shadowNumRe  = regexp.MustCompile(`≈ [\d.,]+`)
 )
 
+// additiveShadowSteps names the v0.10.1 transcript steps whose response gained
+// fields in v0.14.0 on purpose: the asset catalogue publishes the eligibility
+// state instead of a bare `eligible`, and quotes/confirmations publish the SOL
+// fee the wallet pays. The historical baseline stays as recorded (see
+// testdata/README.md); these steps are compared by containment, so every field
+// the baseline recorded must still match exactly, and signed_execution_test.go
+// asserts the values of what was added.
+var additiveShadowSteps = map[string]bool{
+	"assets: list (public)":                true,
+	"assets: SPYx":                         true,
+	"assets: AAPLx":                        true,
+	"assets: NVDAx":                        true,
+	"quote: SPYx 10 usd":                   true,
+	"chat: buy SPYx 10":                    true,
+	"chat: second buy AAPLx 5":             true,
+	"chat: third buy NVDAx 5 (supersedes)": true,
+	"confirmation: get":                    true,
+	"mcp: tools/call onda_list_assets":     true,
+	"mcp: tools/call onda_get_asset_info":  true,
+	"mcp: tools/call onda_quote_swap":      true,
+}
+
+// shadowContains reports whether every field recorded in want is present and
+// equal in got. Objects inside JSON-string payloads (the MCP content blocks)
+// are compared structurally.
+func shadowContains(got, want any) bool {
+	switch w := want.(type) {
+	case JObj:
+		g, ok := got.(JObj)
+		if !ok {
+			return false
+		}
+		for _, f := range w {
+			gv, present := objField(g, f.K)
+			if !present || !shadowContains(gv, f.V) {
+				return false
+			}
+		}
+		return true
+	case []any:
+		g, ok := got.([]any)
+		if !ok || len(g) != len(w) {
+			return false
+		}
+		for i := range w {
+			if !shadowContains(g[i], w[i]) {
+				return false
+			}
+		}
+		return true
+	case string:
+		gs, ok := got.(string)
+		if !ok {
+			return false
+		}
+		if gs == w {
+			return true
+		}
+		gp, gerr := jsParse([]byte(gs))
+		wp, werr := jsParse([]byte(w))
+		if gerr != nil || werr != nil {
+			return false
+		}
+		return shadowContains(gp, wp)
+	case float64:
+		g, ok := got.(float64)
+		return ok && g == w
+	case bool:
+		g, ok := got.(bool)
+		return ok && g == w
+	case nil:
+		return got == nil
+	}
+	return false
+}
+
+func objField(o JObj, key string) (any, bool) {
+	for _, f := range o {
+		if f.K == key {
+			return f.V, true
+		}
+	}
+	return nil, false
+}
+
 // normalizeShadow mirrors normalize() in node-shadow.mjs.
 func normalizeShadow(v any, key string) any {
 	switch t := v.(type) {
@@ -291,7 +376,12 @@ func TestHTTPContractReplay(t *testing.T) {
 				i, step.Step, res.StatusCode, step.Response.Status, previewJS(gotNorm), previewJS(wantNorm))
 			continue
 		}
-		if canonical(gotNorm) != canonical(wantNorm) {
+		if additiveShadowSteps[step.Step] {
+			if !shadowContains(gotNorm, wantNorm) {
+				failures++
+				t.Errorf("step %d %q: baseline fields drifted\n  got:  %s\n  want: %s", i, step.Step, previewJS(gotNorm), previewJS(wantNorm))
+			}
+		} else if canonical(gotNorm) != canonical(wantNorm) {
 			failures++
 			t.Errorf("step %d %q: body mismatch at %s\n  got:  %s\n  want: %s", i, step.Step, firstDiff(gotNorm, wantNorm, "$"), previewJS(gotNorm), previewJS(wantNorm))
 		}

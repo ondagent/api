@@ -255,7 +255,7 @@ func OpenDb(path string, cfg *Config) (*DB, error) {
 	}
 }
 
-const requiredObjects = "users,sessions,wallets,quotes,confirmations,orders,executions,paper_ledger,one_pending_per_user,audit_log,mcp_tokens,oauth_clients,oauth_grants,oauth_codes,oauth_tokens,demo_users"
+const requiredObjects = "users,sessions,wallets,quotes,confirmations,orders,executions,paper_ledger,one_pending_per_user,one_execution_per_order,one_connected_wallet_per_address,audit_log,mcp_tokens,oauth_clients,oauth_grants,oauth_codes,oauth_tokens,demo_users"
 
 func (db *DB) initSchema() error {
 	existing := map[string]bool{}
@@ -292,19 +292,25 @@ func (db *DB) initSchema() error {
 		}
 		crows.Close()
 	}
-	if allPresent && hasProposedVia {
+	hasGasColumns := false
+	if cols, err := db.tableCols("quotes"); err == nil {
+		_, hasGasColumns = cols["gas_total_lamports"]
+	}
+	if allPresent && hasProposedVia && hasGasColumns {
 		return nil
 	}
 	stmts := []string{
 		`CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,email TEXT UNIQUE NOT NULL,password_hash TEXT NOT NULL,created_at TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,csrf_token TEXT NOT NULL,expires_at TEXT NOT NULL,created_at TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS wallets(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,provider TEXT NOT NULL,mode TEXT NOT NULL,solana_address TEXT,created_at TEXT NOT NULL)`,
-		`CREATE TABLE IF NOT EXISTS quotes(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,wallet_id TEXT NOT NULL,input_mint TEXT NOT NULL,output_mint TEXT NOT NULL,amount_in_atomic TEXT NOT NULL,quoted_out_atomic TEXT NOT NULL,min_out_atomic TEXT NOT NULL,slippage_bps INTEGER NOT NULL,price_impact_pct REAL NOT NULL,request_id TEXT,transaction_b64 TEXT,expires_at TEXT NOT NULL,consumed_at TEXT,created_at TEXT NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS quotes(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,wallet_id TEXT NOT NULL,input_mint TEXT NOT NULL,output_mint TEXT NOT NULL,amount_in_atomic TEXT NOT NULL,quoted_out_atomic TEXT NOT NULL,min_out_atomic TEXT NOT NULL,slippage_bps INTEGER NOT NULL,price_impact_pct REAL NOT NULL,request_id TEXT,transaction_b64 TEXT,expires_at TEXT NOT NULL,consumed_at TEXT,created_at TEXT NOT NULL,signature_fee_lamports INTEGER,prioritization_fee_lamports INTEGER,rent_fee_lamports INTEGER,gas_total_lamports INTEGER,fee_payer TEXT)`,
 		`CREATE TABLE IF NOT EXISTS confirmations(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,wallet_id TEXT NOT NULL,quote_id TEXT UNIQUE NOT NULL,mode TEXT NOT NULL,status TEXT NOT NULL,raw_intent TEXT NOT NULL,llm_summary TEXT,input_mint TEXT NOT NULL,output_mint TEXT NOT NULL,symbol TEXT NOT NULL,side TEXT NOT NULL DEFAULT 'buy',amount_in_atomic TEXT NOT NULL,quoted_out_atomic TEXT NOT NULL,min_out_atomic TEXT NOT NULL,slippage_bps INTEGER NOT NULL,price_impact_pct REAL NOT NULL,error_code TEXT,prev_hash TEXT,record_hash TEXT,lease_expires_at TEXT,created_at TEXT NOT NULL,presented_at TEXT,decided_at TEXT,decided_by TEXT,executed_at TEXT,expires_at TEXT)`,
 		`CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY,confirmation_id TEXT UNIQUE NOT NULL,provider TEXT NOT NULL,provider_request_id TEXT,signature_intent TEXT,route_snapshot TEXT,status TEXT NOT NULL,created_at TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS executions(id TEXT PRIMARY KEY,order_id TEXT NOT NULL,mode TEXT NOT NULL,tx_signature TEXT,slot INTEGER,fee_lamports INTEGER,actual_out_atomic TEXT,error_detail TEXT,simulation_json TEXT,simulation_mode TEXT,created_at TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS paper_ledger(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,wallet_id TEXT NOT NULL,kind TEXT NOT NULL,symbol TEXT,mint TEXT,amount_atomic TEXT NOT NULL,amount_usd REAL,confirmation_id TEXT UNIQUE,simulation_ref TEXT,created_at TEXT NOT NULL)`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS one_pending_per_user ON confirmations(user_id) WHERE status IN ('proposed','pending_confirmation')`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS one_execution_per_order ON executions(order_id)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS one_connected_wallet_per_address ON wallets(user_id,solana_address) WHERE provider='phantom-connect'`,
 		`CREATE TABLE IF NOT EXISTS audit_log(id TEXT PRIMARY KEY,confirmation_id TEXT,user_id TEXT,event TEXT NOT NULL,payload TEXT,prev_hash TEXT NOT NULL,record_hash TEXT NOT NULL,created_at TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS mcp_tokens(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,name TEXT NOT NULL,token_hash TEXT UNIQUE NOT NULL,scopes TEXT NOT NULL,created_at TEXT NOT NULL,expires_at TEXT NOT NULL,last_used_at TEXT,revoked_at TEXT)`,
 		`CREATE TABLE IF NOT EXISTS oauth_clients(client_id TEXT PRIMARY KEY,client_name TEXT NOT NULL,redirect_uris TEXT NOT NULL,created_at TEXT NOT NULL)`,
@@ -324,6 +330,22 @@ func (db *DB) initSchema() error {
 			_, err = db.Exec("ALTER TABLE confirmations ADD COLUMN proposed_via TEXT")
 			if err != nil {
 				return err
+			}
+		}
+	}
+	if !hasGasColumns {
+		cols, err := db.tableCols("quotes")
+		if err == nil {
+			for _, col := range [][2]string{
+				{"signature_fee_lamports", "INTEGER"}, {"prioritization_fee_lamports", "INTEGER"},
+				{"rent_fee_lamports", "INTEGER"}, {"gas_total_lamports", "INTEGER"}, {"fee_payer", "TEXT"},
+			} {
+				if _, ok := cols[col[0]]; ok {
+					continue
+				}
+				if _, err := db.Exec("ALTER TABLE quotes ADD COLUMN " + col[0] + " " + col[1]); err != nil {
+					return err
+				}
 			}
 		}
 	}

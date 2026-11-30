@@ -83,6 +83,19 @@ type JupiterOrder struct {
 	ExpireAt          string
 	RoutePlan         []any
 	Raw               map[string]any
+
+	// Fee breakdown reported by /swap/v2/order, so the card can show what the
+	// wallet pays in SOL before signing.
+	SignatureFeeLamports      int64
+	SignatureFeePayer         string
+	PrioritizationFeeLamports int64
+	PrioritizationFeePayer    string
+	RentFeeLamports           int64
+	RentFeePayer              string
+	Gasless                   bool
+	// HasFeeBreakdown records that the response carried the fee fields, which
+	// the offline fixture mirrors instead of dropping them.
+	HasFeeBreakdown bool
 }
 
 func (u *Upstream) JupiterOrder(inputMint, outputMint, amountAtomic, taker string, slippageBps int64) (*JupiterOrder, error) {
@@ -139,6 +152,20 @@ func (u *Upstream) JupiterOrder(inputMint, outputMint, amountAtomic, taker strin
 	if rp, ok := j["routePlan"].([]any); ok {
 		oo.RoutePlan = rp
 	}
+	jnum := func(k string) int64 {
+		if v, ok := j[k].(float64); ok {
+			return int64(v)
+		}
+		return 0
+	}
+	oo.SignatureFeeLamports = jnum("signatureFeeLamports")
+	oo.PrioritizationFeeLamports = jnum("prioritizationFeeLamports")
+	oo.RentFeeLamports = jnum("rentFeeLamports")
+	oo.SignatureFeePayer = jstr("signatureFeePayer")
+	oo.PrioritizationFeePayer = jstr("prioritizationFeePayer")
+	oo.RentFeePayer = jstr("rentFeePayer")
+	oo.Gasless, _ = j["gasless"].(bool)
+	_, oo.HasFeeBreakdown = j["signatureFeeLamports"]
 	return oo, nil
 }
 

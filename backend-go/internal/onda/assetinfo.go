@@ -126,7 +126,7 @@ func (a *App) AssetInfoFor(token *TokenInfo, now int64) JObj {
 	view := O(
 		F("symbol", token.Symbol), F("name", token.Name), F("human", token.Human),
 		F("mint", token.Mint), F("decimals", float64(token.Decimals)),
-		F("mode", "paper"), F("eligible", true),
+		F("mode", "paper"), F("eligible", true), F("eligibility", eligibilityJSON()),
 		F("live", O(
 			F("priceUsd", numPtr(detail.USDPrice)),
 			F("priceChange24hPct", priceChange),
