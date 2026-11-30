@@ -188,11 +188,10 @@ borra al terminar.
   la revisión conocida con el SQLite intacto como único escritor. El importador nunca
   escribe en el SQLite, así que esa copia sirve como autoridad. No hay nada que deshacer en
   PostgreSQL: basta con descartar el servidor o su base.
-- **Después de la primera escritura en PostgreSQL:** volver a SQLite no es automático.
-  Requiere exportar y conciliar el delta (incluidas revocaciones y auditoría), verificarlo
-  en una copia y aprobarlo; ese camino **no está construido** en este tramo. La alternativa
-  recomendada es congelar y hacer recuperación hacia adelante, o volver a una revisión
-  anterior que también use PostgreSQL.
+- **Después de la primera escritura en PostgreSQL:** exportar y conciliar el delta con
+  `onda-dbexport` (BER-15), que parte del SQLite previo al corte, verifica por tabla, la
+  integridad referencial y la cadena de auditoría, y aborta ante divergencia. Procedimiento,
+  garantías y límites en `POSTGRES-ROLLBACK.md`. Requiere detener los escritores primero.
 - Mantener el SQLite original intacto y restringido hasta terminar el período de
   observación, y retirarlo por separado.
 
@@ -218,9 +217,8 @@ viviendo en cada réplica o que no se probó:
    la base con `LC_COLLATE=C` en Azure para eliminar la dependencia de locale.
 5. **No probado todavía:** pérdida y reconexión de la conexión a la base en caliente,
    failover, PITR a un servidor nuevo, réplica de lectura, y latencia bajo carga.
-6. **CI no corre estas pruebas.** La suite PostgreSQL queda fuera del job `go` porque no hay
-   un servicio de base en CI; se ejecuta con el script. Agregar un servicio `postgres` al
-   workflow es una decisión que toca CI compartido con BER-10 y queda para el Captain.
+6. **CI.** La suite PostgreSQL corre en un workflow aparte, `.github/workflows/postgres.yml`
+   (servicio `postgres:17`), sin tocar `ci.yml` ni los workflows de release (BER-14).
 7. **Puerta de boot.** `BootCheck` sigue consultando Jupiter al arrancar; en una ventana de
    corte hay que decidir si una réplica nueva puede fallar por depender de un tercero.
 

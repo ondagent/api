@@ -600,6 +600,11 @@ func TestRowidQueriesTargetTablesWithSeq(t *testing.T) {
 				return true
 			}
 			checked++
+			if filepath.Base(path) == "pgexport.go" && lit.Value == "\"rowid\"" {
+				// The exporter names rowid as the INSERT column that carries
+				// the PostgreSQL seq back into SQLite.
+				return true
+			}
 			// A statement reads rows and must name a seq table; a bare fragment
 			// is only allowed when it aliases rowid into an explicit column,
 			// which is what the importer does when it copies rowid into seq.
