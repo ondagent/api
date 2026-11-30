@@ -1,6 +1,8 @@
 # Migración del backend de Onda de Node/TypeScript a Go
 
-Estado: **borrador, paridad verificada contra `main` v0.10.1 con la salvedad del PR #36**.
+> Informe histórico de la migración. Los comandos y estados siguientes describen ese corte, no la operación actual. Ver el [runbook Go](../deploy/README.md).
+
+Estado al momento del informe: **borrador, paridad verificada contra `main` v0.10.1 con la salvedad del PR #36**.
 Node sigue siendo el runtime desplegado; nada de esto se aplicó a Azure, ni cambió flags,
 ni tocó la base de datos de producción. `VERSION` queda en **0.10.1**.
 

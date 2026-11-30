@@ -14,32 +14,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  node:
-    name: Node API (rollback build), tests and kind overlay
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: '24'
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          cache: true
-          cache_dependency_path: pnpm-lock.yaml
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-      - name: Build
-        run: pnpm build
-      - name: Test
-        run: pnpm test
-      - name: Render the kind overlay
-        run: kubectl kustomize deploy/k8s/overlays/kind > /dev/null
-
   go:
-    name: Go backend (parity suite and contract file)
+    name: Go checks and API contract
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     defaults:
@@ -49,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: backend-go/go.mod
           cache-dependency-path: backend-go/go.sum
@@ -57,18 +33,38 @@ jobs:
         run: test -z "$(gofmt -l .)"
       - name: Vet
         run: go vet ./...
-      - name: Offline parity suite (includes docs/contract/api-contract.json)
-        run: go test ./... -short -count=1
+      - name: Offline API, MCP, OAuth, SSE and SQLite tests
+        run: go test ./... -short -vet=off -count=1
+      - name: Keep the wallet signer out of the API and agent
+        working-directory: .
+        run: |
+          if git grep -in privy -- 'backend-go/*.go' backend-go/go.mod 'agent/*.ts' 'agent/*.js' 'agent/*.mjs' 'agent/*.json' ':!*_test.go'; then
+            exit 1
+          else
+            test "$?" -eq 1
+          fi
+      - name: Render the kind overlay
+        working-directory: .
+        run: kubectl kustomize deploy/k8s/overlays/kind > /dev/null
 
   go-image:
-    name: Go release image
+    name: Go image and offline smoke
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build (bundles ondagent/web at WEB_REF) and check runtime user
+      - name: Verify the Web artifact importer
+        working-directory: deploy
+        run: python3 -B -m unittest test_stage_web_dist
+      - name: Build with a synthetic Web artifact
         run: |
-          docker build -f deploy/Dockerfile.go -t onda-go:ci .
-          test "$(docker image inspect onda-go:ci --format '{{.Config.User}}')" = '65532:65532'
+          cp -R deploy/smoke/web "$RUNNER_TEMP/dist"
+          tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/onda-web-dist.tar.gz" dist
+          sha="$(sha256sum "$RUNNER_TEMP/onda-web-dist.tar.gz" | cut -d ' ' -f 1)"
+          bash deploy/build-go-image.sh onda-go:ci "$RUNNER_TEMP/onda-web-dist.tar.gz" "$sha"
+      - name: Boot non-root and verify persistence across container replacement
+        run: |
+          docker pull python:3.12-slim
+          bash deploy/smoke-image.sh onda-go:ci onda-go:ci

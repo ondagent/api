@@ -1,6 +1,3 @@
-// Onda API in Go: same external behavior as the Fastify implementation in
-// apps/api (which stays runnable). See backend-go/README.md and
-// MIGRATION-REPORT.md. Execution stays paper-only and fail-closed.
 package main
 
 import (

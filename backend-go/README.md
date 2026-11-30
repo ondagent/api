@@ -1,13 +1,8 @@
 # backend-go — Onda API in Go
 
-A Go implementation of the Onda API (the Fastify/Node service in `apps/api`), built as a
-standalone Go target with the same external behavior: identical URL paths, JSON field
-names, status codes, error codes, cookie/CSRF semantics, confirmation state machine,
-audit chain, MCP tools and OAuth 2.1 server.
-
-The Node service stays in place and remains the deployed runtime. See
-[MIGRATION-REPORT.md](MIGRATION-REPORT.md) for what is verified, what is not, and the
-evidence from the parity probes.
+The Onda HTTP API, MCP server and OAuth authorization server run in Go.
+See [MIGRATION-REPORT.md](MIGRATION-REPORT.md) for the historical Fastify parity evidence
+and [the release runbook](../deploy/README.md) for the supported image and rollback.
 
 ## Language and layout
 
@@ -29,7 +24,6 @@ byte-for-byte, which the persisted audit chain depends on.
 ```
 backend-go/
 ├── cmd/onda-api/          main: config → DB → fail-closed Jupiter boot check → listen
-├── cmd/parity-mkdb/       writes a DB with the Go code so Node can verify the formats
 ├── internal/onda/
 │   ├── app.go             routes, sessions, CSRF, SSE, rate limits, static fallback
 │   ├── services.go        paper ledger, quotes, confirmation state machine, execution
@@ -42,11 +36,10 @@ backend-go/
 │   ├── wallet.go          connected-wallet read-only balances
 │   ├── registry.go, parser.go, assetinfo.go, events.go, auth.go, config.go
 │   └── *_test.go          parity, contract, DB-boot, SSE, MCP and OAuth suites
-├── testdata/
-│   ├── seed-app.sqlite    DB written by Node, verified/extended by the Go tests
-│   ├── fixtures.json      argon2 hash + chain heads produced by Node
-│   └── shadow/            scripts that produce the Node transcript and verify Go's DB
-└── scripts/parity-probe.sh
+└── testdata/
+    ├── seed-app.sqlite    Synthetic historical DB, verified/extended by Go
+    ├── fixtures.json      Expected argon2 hash and chain heads
+    └── http-contract-v0.10.1.json  Frozen HTTP replay
 ```
 
 ## Build and run
@@ -58,22 +51,21 @@ CGO_ENABLED=0 go build -o /tmp/onda ./cmd/onda-api
 PORT=8080 DATABASE_PATH=/tmp/onda.sqlite /tmp/onda
 ```
 
-Same environment variables as the Node service (`apps/api/src/config.ts`): `PORT`,
+Set variables as documented in [`.env.example`](../.env.example), including `PORT`,
 `DATABASE_PATH`, `SESSION_SECRET`, `PUBLIC_BASE_URL`, `MCP_ENABLED`, `MCP_OAUTH_ENABLED`,
 `DEMO_MODE_ENABLED`, `TRUST_PROXY`, `EXECUTION_ENABLED`, the paper caps, `GATE_TTL_MS`,
-`SLIPPAGE_BPS`, `SSE_*`, the `SQLITE_*` boot knobs and the Solana RPC URLs. Defaults match
-Node field by field.
+`SLIPPAGE_BPS`, `SSE_*`, the `SQLITE_*` boot knobs and the Solana RPC URLs.
 
 `SERVE_WEB=true` with `WEB_DIST=/app/apps/web/dist` serves the built SPA with the
-`index.html` fallback, exactly like the Node `SERVE_WEB` block.
+`index.html` fallback.
 
 The process refuses to start unless Jupiter verifies USDC, SPYx, AAPLx and NVDAx
-(`bootCheck`, fail-closed, same as `apps/api/src/index.ts`).
+(fail-closed). Use the image smoke for isolated startup.
 
 ## Database
 
-The Go binary opens the production SQLite file directly — no migration, no schema
-translation. The boot rules are ported verbatim from `db.ts` (DIN-25/DIN-30):
+The Go binary opens the same SQLite format and applies its idempotent schema setup.
+The boot rules are:
 
 - `busy_timeout` is set before anything else;
 - an existing database keeps its journal mode (classified from header bytes 18/19) and is
@@ -91,14 +83,13 @@ translation. The boot rules are ported verbatim from `db.ts` (DIN-25/DIN-30):
 ```bash
 go test ./... -short          # full offline suite (~6 s): no network, no Jupiter calls
 go test ./...                 # same plus the 93 s long-lived SSE probe
-./scripts/parity-probe.sh     # build + tests + Node↔Go chain checks + shadow replay
 ```
 
-The suite runs against the same fixture upstream as `apps/api/test/setup.ts` (Jupiter
-`price/v3` and `tokens/v2/search`, Solana RPC `rpc.onda.test`), so nothing touches the
-network. `TestShadowParity` replays 76 scripted HTTP requests — auth, wallets, quotes,
-chat, the full confirmation gate, MCP tools, revocation, OAuth discovery — against both
-backends and requires identical normalized bodies and statuses.
+The suite injects Jupiter and Solana RPC fixtures and uses loopback HTTP. The HTTP
+replay exercises 76 scripted requests and checks status, cookie names and normalized
+bodies against the frozen baseline, not a second server. The test suite also checks
+the current route/MCP contract and verifies and extends a historical synthetic DB.
+See [testdata/README.md](testdata/README.md) for provenance and update rules.
 
 ## Notes
 

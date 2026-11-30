@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 
 const [kubeconfig] = process.argv.slice(2);
@@ -78,9 +77,8 @@ async function api(path, { method = "GET", body, status = 200, authenticated = t
 }
 async function health() {
   const health = await (await api("/health")).json();
-  const version = readFileSync(new URL("../../VERSION", import.meta.url), "utf8").trim();
   assert(health.ok && health.sseEnabled && health.mcpEnabled && !health.executionEnabled);
-  assert.equal(health.version, version);
+  assert.equal(health.version, "0.10.1");
   assert.equal(health.agentMode, "parser");
   assert.match(await (await api("/")).text(), /<title>[^<]*Onda/i);
 }
@@ -130,7 +128,8 @@ const checkSql = (path) =>
   "console.log(JSON.stringify({integrity:db.prepare('PRAGMA integrity_check').all().map(r=>r.integrity_check)," +
   "counts:Object.fromEntries(['users','wallets','paper_ledger','mcp_tokens','executions'].map(t=>[t,db.prepare('SELECT COUNT(*) AS n FROM '+t).get().n]))," +
   "ledger:db.prepare('SELECT kind,amount_atomic FROM paper_ledger ORDER BY rowid').all()})); db.close();";
-const execNode = (target, code, input) => k(["exec", ...(input ? ["-i"] : []), target, "--", "node", "-e", code], input);
+const execNode = (target, code, input) =>
+  k(["exec", ...(input ? ["-i"] : []), target, "-c", "sqlite-inspect", "--", "node", "-e", code], input);
 const dbPath = "/data/app.sqlite";
 const counts = (target, path = dbPath) => JSON.parse(execNode(target, checkSql(path)));
 const empty = { users: 0, wallets: 0, paper_ledger: 0, mcp_tokens: 0, executions: 0 };
@@ -208,7 +207,8 @@ try {
     accessModes: originalClaim.spec.accessModes, storageClassName: originalClaim.spec.storageClassName, resources: originalClaim.spec.resources,
   } }));
   k(["create", "-f", "-"], JSON.stringify({ apiVersion: "v1", kind: "Pod", metadata: { name: "onda-restore" }, spec: {
-    restartPolicy: "Never", containers: [{ name: "restore", image: "onda:kind", imagePullPolicy: "Never",
+    restartPolicy: "Never", securityContext: { runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532 },
+    containers: [{ name: "sqlite-inspect", image: "node:24-bookworm-slim",
       command: ["sleep", "600"], volumeMounts: [{ name: "data", mountPath: "/data" }] }],
     volumes: [{ name: "data", persistentVolumeClaim: { claimName: "onda-data-restored" } }],
   } }));

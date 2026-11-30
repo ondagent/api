@@ -12,19 +12,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
-
-// Shadow probe — Go side. Replays the identical scripted sequence that
-// testdata/shadow/node-shadow.mjs ran against the Fastify API and compares
-// normalized status, body and Set-Cookie names against the recorded
-// transcript in testdata/shadow-node.json. Regenerate both with:
-//
-//	pnpm --filter api build
-//	node backend-go/testdata/shadow/node-shadow.mjs > backend-go/testdata/shadow-node.json
-//	cd backend-go && go test ./internal/onda -run TestShadowParity -v
-//
-// Nothing here touches the network: the fixture upstream ports
-// apps/api/test/setup.ts.
 
 type shadowStep struct {
 	Step    string `json:"step"`
@@ -174,17 +163,22 @@ func pickPath(v any, path []string) (any, bool) {
 	return cur, true
 }
 
-func TestShadowParity(t *testing.T) {
-	data, err := os.ReadFile("../../testdata/shadow-node.json")
+func TestHTTPContractReplay(t *testing.T) {
+	data, err := os.ReadFile("../../testdata/http-contract-v0.10.1.json")
 	if err != nil {
 		t.Fatalf("read shadow fixture: %v", err)
 	}
 	var file shadowFile
-	if err := json.Unmarshal(data, &file); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&file); err != nil {
 		t.Fatalf("parse shadow fixture: %v", err)
 	}
-	if len(file.Steps) < 50 {
-		t.Fatalf("shadow fixture too small: %d steps", len(file.Steps))
+	if err := dec.Decode(new(any)); err != io.EOF {
+		t.Fatalf("shadow fixture has trailing content: %v", err)
+	}
+	if file.Version != "0.10.1" || len(file.Steps) != 76 {
+		t.Fatalf("unexpected replay fixture: version %q, %d steps", file.Version, len(file.Steps))
 	}
 
 	app, srv, err := ServeTest(func(cfg *Config) {
@@ -202,7 +196,7 @@ func TestShadowParity(t *testing.T) {
 
 	jar, _ := cookiejar.New(nil)
 	client := &shadowClient{jar: jar, base: srv.URL}
-	httpClient := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	httpClient := &http.Client{Jar: jar, Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	vars := map[string]string{}
 	sessions := map[string]string{}
 	csrfTokens := map[string]string{}
@@ -271,8 +265,11 @@ func TestShadowParity(t *testing.T) {
 		if err != nil {
 			t.Fatalf("step %q: %v", step.Step, err)
 		}
-		respBody, _ := io.ReadAll(res.Body)
+		respBody, err := io.ReadAll(res.Body)
 		res.Body.Close()
+		if err != nil {
+			t.Fatalf("step %q: read response: %v", step.Step, err)
+		}
 
 		var got any
 		if parsed, err := jsParse(respBody); err == nil {

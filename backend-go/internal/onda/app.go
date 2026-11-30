@@ -1499,11 +1499,10 @@ func (a *App) handleEvents(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// ---- fallback: static web + 404s (mirrors the SERVE_WEB block) ----
-
 func (a *App) handleFallback(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
-	if strings.HasPrefix(path, "/api/") || path == "/health" {
+	if strings.HasPrefix(path, "/api/") || path == "/health" || path == "/mcp" ||
+		strings.HasPrefix(path, "/mcp/") || strings.HasPrefix(path, "/oauth/") || strings.HasPrefix(path, "/.well-known/") {
 		writeJSON(w, 404, O(F("error", O(F("code", "NOT_FOUND"), F("message", "Not found")))))
 		return
 	}
@@ -1515,6 +1514,10 @@ func (a *App) handleFallback(w http.ResponseWriter, r *http.Request) {
 		safe := strings.ReplaceAll(strings.Split(path, "?")[0], "../", "")
 		fp := filepath.Join(webDir, indexOr(safe))
 		if st, err := os.Stat(fp); err != nil || !st.Mode().IsRegular() {
+			if strings.HasPrefix(path, "/assets/") {
+				http.NotFound(w, r)
+				return
+			}
 			fp = filepath.Join(webDir, "index.html")
 		}
 		data, err := os.ReadFile(fp)
@@ -1522,6 +1525,9 @@ func (a *App) handleFallback(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(404)
 			_, _ = w.Write([]byte("web not built"))
 			return
+		}
+		if filepath.Base(fp) == "index.html" {
+			w.Header().Set("Cache-Control", "no-cache")
 		}
 		w.Header().Set("content-type", mimeFor(filepath.Ext(fp)))
 		_, _ = w.Write(data)

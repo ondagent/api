@@ -17,4 +17,4 @@ ONDA_WRITE_CONTRACT=1 go test ./internal/onda -run TestContractFileMatchesRoutes
 
 - `apiVersion` moves with `VERSION`. A change that removes or reshapes a route, field or MCP tool is a breaking change and bumps the minor while the project is 0.x; additive changes bump the patch or minor like any release.
 - Consumers pin a tag: `https://raw.githubusercontent.com/ondagent/api/v<apiVersion>/docs/contract/api-contract.json`. The web client does this through `onda.apiVersion` in its `package.json` and checks the paths it calls against this file in its CI.
-- The `/health` response still reports `version: "0.10.1"` (`serverVersion` in `apps/api/src/config.ts` and the Go port, pinned by a Go test and the shadow-replay fixtures). Treat `apiVersion` here, not `/health`, as the release version until that constant is moved in its own change.
+- The `/health` response still reports `version: "0.10.1"` (`ServerVersion` in the Go config, pinned by the HTTP replay). Treat `apiVersion` here, not `/health`, as the release version until that constant is moved in its own change.
