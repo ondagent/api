@@ -4,7 +4,6 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -26,8 +25,6 @@ const (
 
 	// baseFeePerSignature is Solana's lamports-per-signature fee floor.
 	baseFeePerSignature = 5000
-	// devnetUSDC is Circle's devnet USDC mint (wallet.go owns the constant).
-	systemProgramID = "11111111111111111111111111111111"
 )
 
 // Chain wraps the RPC surface the executor needs, so the HTTP handlers and the
@@ -564,15 +561,4 @@ func DecodeBase58(s string) ([]byte, error) {
 		return nil, fmt.Errorf("dirección inválida")
 	}
 	return b, nil
-}
-
-// EncodeBase58 is exported for the rehearsal program.
-func EncodeBase58(b []byte) string { return base58Encode(b) }
-
-func parseLamports(s string) (uint64, error) {
-	v, err := strconv.ParseUint(strings.TrimSpace(s), 10, 64)
-	if err != nil {
-		return 0, fmt.Errorf("lamports inválidos")
-	}
-	return v, nil
 }
