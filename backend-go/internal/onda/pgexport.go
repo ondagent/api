@@ -640,7 +640,7 @@ func ExportPostgresToSQLite(basePath, dsn, outPath string, cfg *Config, opts Exp
 			return abort(err)
 		}
 		if n != snapN || maxSeq != snapMax {
-			return abort(errors.New("PostgreSQL received audit writes while the export ran: stop every writer before exporting (or pass -allow-live for a rehearsal)"))
+			return abort(errors.New("PostgreSQL received audit writes while the export ran. This guard only sees audit writes and does not prove the database was idle: stopping every writer before exporting is the operator's obligation (use -allow-live only for rehearsals)"))
 		}
 	}
 

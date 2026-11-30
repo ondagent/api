@@ -75,8 +75,9 @@ Salida con código 1 y sin archivo ante cualquier divergencia o fallo.
   cadena de auditoría, de las confirmaciones y de las ejecuciones es idéntico. El esquema
   SQLite se recrea desde el DDL del propio base (índice parcial `one_pending_per_user`
   incluido) y el modo de journal queda como el del base.
-- **Guarda de escritores**: si el conteo o el máximo de `audit_log.seq` cambió mientras se
-  exportaba, aborta.
+- **Guarda de escritores** (red de seguridad, no garantía): si el conteo o el máximo de
+  `audit_log.seq` cambió mientras se exportaba, aborta. **Detener todos los escritores antes de
+  exportar es obligación del operador**; la guarda solo ve escrituras de auditoría.
 - El sha256 del base es el mismo al final.
 
 ## 4. Garantías de no dejar basura

@@ -601,8 +601,11 @@ func TestRowidQueriesTargetTablesWithSeq(t *testing.T) {
 			}
 			checked++
 			if filepath.Base(path) == "pgexport.go" && lit.Value == "\"rowid\"" {
-				// The exporter names rowid as the INSERT column that carries
-				// the PostgreSQL seq back into SQLite.
+				// Scoped exception for onda-dbexport only (BER-15): the exporter
+				// writes SQLite, where rowid is the real column, and names it as
+				// the INSERT column that carries the PostgreSQL seq back. It is
+				// never a query against PostgreSQL, which is what this guard
+				// protects, and no other file or literal is exempt.
 				return true
 			}
 			// A statement reads rows and must name a seq table; a bare fragment
