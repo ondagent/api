@@ -129,7 +129,7 @@ func (a *App) prepareSigning(c *Row) (JObj, error) {
 		F("sufficient", solLamports >= gas.TotalLamports))
 	if solLamports < gas.TotalLamports {
 		return nil, makeErr("INSUFFICIENT_SOL_FOR_GAS",
-			fmt.Sprintf("Te faltan SOL para el gas de esta compra: necesitás %s SOL y tenés %s SOL en %s",
+			fmt.Sprintf("Te faltan SOL para el gas de esta compra: necesitás %s SOL y tenés %s SOL en %s. No se envió nada.",
 				formatSol(gas.TotalLamports), formatSol(solLamports), address), 422)
 	}
 	var reqID any
