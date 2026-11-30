@@ -437,7 +437,9 @@ func TestPostgresRefusesUnexpectedSchemaVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
-	if _, err := pool.DB.Exec("UPDATE schema_migrations SET version='0000_older'"); err != nil {
+	// Only the newest applied migration is rewritten: older rows keep their own
+	// versions, so the version column's primary key still holds.
+	if _, err := pool.DB.Exec("UPDATE schema_migrations SET version='0000_older' WHERE version=(SELECT MAX(version) FROM schema_migrations)"); err != nil {
 		t.Fatalf("rewrite version: %v", err)
 	}
 	_ = pool.Close()

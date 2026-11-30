@@ -362,7 +362,9 @@ func TestRollbackAbortsWhenAnImmutableMoneyColumnChanges(t *testing.T) {
 
 func TestRollbackAbortsWhenANewRowLandsInsideTheBaseSequence(t *testing.T) {
 	divergenceCase(t, nil, nil, func(dsn string) {
-		execPg(t, dsn, `INSERT INTO executions(id,order_id,mode,created_at,seq) VALUES('e-low','o1','paper','2026-01-01T00:00:00.000Z',0)`)
+		// A row for an order the baseline never had: the invariant is one
+		// execution per order, so an extra row has to name another order.
+		execPg(t, dsn, `INSERT INTO executions(id,order_id,mode,created_at,seq) VALUES('e-low','o2','paper','2026-01-01T00:00:00.000Z',0)`)
 	}, "executions", "new_row_inside_base_sequence", "")
 }
 
