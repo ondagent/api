@@ -1,0 +1,96 @@
+name: Prepare release candidate
+
+on:
+  workflow_dispatch:
+    inputs:
+      api_sha:
+        description: Full API SHA from a successful CI push to main
+        required: true
+        type: string
+      api_run:
+        description: API CI run ID
+        required: true
+        type: string
+      web_sha:
+        description: Full Web SHA from a successful CI push to main
+        required: true
+        type: string
+      web_run:
+        description: Web CI run ID containing the release dist
+        required: true
+        type: string
+      web_sha256:
+        description: SHA-256 of the published Web dist tarball (not the ZIP)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: onda-release-candidate
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Validate release inputs and verify API CI before checkout
+        env:
+          GH_TOKEN: ${{ github.token }}
+          API_SHA: ${{ inputs.api_sha }}
+          API_RUN: ${{ inputs.api_run }}
+          WEB_SHA: ${{ inputs.web_sha }}
+          WEB_RUN: ${{ inputs.web_run }}
+          WEB_SHA256: ${{ inputs.web_sha256 }}
+        run: |
+          [[ "$API_SHA" =~ ^[0-9a-f]{40}$ && "$WEB_SHA" =~ ^[0-9a-f]{40}$ &&
+             "$WEB_SHA256" =~ ^[0-9a-f]{64}$ && "$API_RUN" =~ ^[0-9]+$ &&
+             "$WEB_RUN" =~ ^[0-9]+$ ]]
+          gh api "repos/ondagent/api/actions/runs/$API_RUN" | jq -e --arg sha "$API_SHA" '
+            .head_sha == $sha and .head_branch == "main" and .event == "push"
+            and .path == ".github/workflows/ci.yml" and .conclusion == "success"
+            and .head_repository.full_name == "ondagent/api"
+          ' >/dev/null
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.api_sha }}
+          persist-credentials: false
+      - name: Prepare offline smoke fixture
+        run: docker pull python:3.12-slim
+      - name: Verify CI and Front, build once, and run the offline smoke
+        env:
+          GH_TOKEN: ${{ secrets.ONDA_RELEASE_ARTIFACTS_READ_TOKEN }}
+          API_SHA: ${{ inputs.api_sha }}
+          API_RUN: ${{ inputs.api_run }}
+          WEB_SHA: ${{ inputs.web_sha }}
+          WEB_RUN: ${{ inputs.web_run }}
+          WEB_SHA256: ${{ inputs.web_sha256 }}
+        run: |
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo "::error::Release preparation needs an approved read-only token for API and Web Actions artifacts."
+            exit 1
+          fi
+          umask 022
+          bash deploy/prepare-release.sh "$API_SHA" "$API_RUN" "$WEB_SHA" "$WEB_RUN" \
+            "$WEB_SHA256" "$RUNNER_TEMP/onda-release"
+      - name: Archive the tested image and provenance
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: onda-candidate-${{ inputs.api_sha }}-${{ inputs.web_sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/onda-release/onda-go-image.tar
+            ${{ runner.temp }}/onda-release/release.json
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+      - name: Record provenance
+        run: |
+          {
+            printf '### Tested candidate (not published or deployed)\n\n```json\n'
+            cat "$RUNNER_TEMP/onda-release/release.json"
+            printf '\n```\n'
+          } >> "$GITHUB_STEP_SUMMARY"

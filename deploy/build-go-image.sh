@@ -13,6 +13,7 @@ fi
 
 context="$(mktemp -d)"
 trap 'rm -rf "$context"' EXIT
+umask 022
 python3 "$root/deploy/stage_web_dist.py" "$2" "$3" "$context/web-dist"
 mkdir "$context/backend-go"
 cp -R "$root/backend-go/." "$context/backend-go/"
