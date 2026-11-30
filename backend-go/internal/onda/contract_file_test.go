@@ -53,7 +53,7 @@ func buildContract(t *testing.T) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app, _, err := ServeTest(func(cfg *Config) {
+	app, _, err := ServeTest(t, func(cfg *Config) {
 		cfg.MCPEnabled = true
 		cfg.MCPOAuthEnabled = true
 		cfg.DemoModeEnabled = true

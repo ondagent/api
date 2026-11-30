@@ -21,7 +21,7 @@ func TestSameOriginWebFallback(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	app, err := New(DefaultConfig(), ":memory:", nil)
+	app, err := New(DefaultConfig(), testDBTarget(t), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

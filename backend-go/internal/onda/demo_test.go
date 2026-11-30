@@ -14,7 +14,7 @@ import (
 // identity/quota from headers.
 
 func TestDemoDisabledReturns404(t *testing.T) {
-	app, srv, err := ServeTest(nil)
+	app, srv, err := ServeTest(t, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,7 +26,7 @@ func TestDemoDisabledReturns404(t *testing.T) {
 }
 
 func TestDemoSessionLifecycle(t *testing.T) {
-	app, srv, err := ServeTest(func(cfg *Config) { cfg.DemoModeEnabled = true })
+	app, srv, err := ServeTest(t, func(cfg *Config) { cfg.DemoModeEnabled = true })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestDemoSessionLifecycle(t *testing.T) {
 func TestDemoPerIPThrottleNeverTrustsSpoofedHeaders(t *testing.T) {
 	// Without TRUST_PROXY (no ingress) X-Forwarded-For must be ignored: the
 	// throttle keys on the socket IP, so rotating the header cannot buy quota.
-	app, srv, err := ServeTest(func(cfg *Config) {
+	app, srv, err := ServeTest(t, func(cfg *Config) {
 		cfg.DemoModeEnabled = true
 		cfg.DemoPerIPPerHour = 1
 		cfg.TrustProxy = false
@@ -100,7 +100,7 @@ func TestDemoThrottleWithTrustProxyKeysOnHeader(t *testing.T) {
 	// Behind the ingress (TRUST_PROXY=true) the header is the client IP by
 	// design; it only ever feeds the rate-limit key, never identity, and the
 	// per-IP counter still stops a single client that repeats its header.
-	app, srv, err := ServeTest(func(cfg *Config) {
+	app, srv, err := ServeTest(t, func(cfg *Config) {
 		cfg.DemoModeEnabled = true
 		cfg.DemoPerIPPerHour = 1
 		cfg.TrustProxy = true
@@ -123,7 +123,7 @@ func TestDemoThrottleWithTrustProxyKeysOnHeader(t *testing.T) {
 }
 
 func TestDemoTokenAndOAuthRestrictions(t *testing.T) {
-	app, srv, err := ServeTest(func(cfg *Config) {
+	app, srv, err := ServeTest(t, func(cfg *Config) {
 		cfg.DemoModeEnabled = true
 		cfg.MCPEnabled = true
 		cfg.MCPOAuthEnabled = true
@@ -166,7 +166,7 @@ func TestDemoTokenAndOAuthRestrictions(t *testing.T) {
 }
 
 func TestDemoCleanupDeletesUserDataKeepsAudit(t *testing.T) {
-	app, srv, err := ServeTest(func(cfg *Config) { cfg.DemoModeEnabled = true })
+	app, srv, err := ServeTest(t, func(cfg *Config) { cfg.DemoModeEnabled = true })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +206,7 @@ func TestDemoCleanupDeletesUserDataKeepsAudit(t *testing.T) {
 }
 
 func TestDemoCapacity(t *testing.T) {
-	app, srv, err := ServeTest(func(cfg *Config) {
+	app, srv, err := ServeTest(t, func(cfg *Config) {
 		cfg.DemoModeEnabled = true
 		cfg.DemoMaxActive = 1
 	})

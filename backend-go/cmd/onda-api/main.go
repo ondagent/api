@@ -10,6 +10,30 @@ import (
 
 func main() {
 	cfg := onda.DefaultConfig()
+	// `onda-api migrate` applies the versioned schema migrations and exits.
+	// Serving never migrates: two replicas would race, so a boot that finds an
+	// unexpected schema version fails closed and says to run this.
+	if len(os.Args) > 1 && os.Args[1] == "migrate" {
+		if cfg.Backend != onda.DialectPostgres {
+			log.Fatalf("migrate applies to the postgres backend: set ONDA_DB_BACKEND=postgres and DATABASE_URL")
+		}
+		db, err := onda.OpenPgMigratable(cfg.DatabaseURL, cfg)
+		if err != nil {
+			log.Fatalf("%v", err)
+		}
+		defer db.Close()
+		applied, err := onda.ApplyPostgresMigrations(db)
+		if err != nil {
+			log.Fatalf("migrate: %v", err)
+		}
+		version, checksum, _ := onda.PostgresSchemaState(db)
+		if len(applied) == 0 {
+			fmt.Printf("schema already at %s (%s)\n", version, checksum)
+		} else {
+			fmt.Printf("applied %v; schema now at %s\n", applied, version)
+		}
+		return
+	}
 	dbPath := cfg.DatabasePath
 	app, err := onda.New(cfg, dbPath, nil)
 	if err != nil {
