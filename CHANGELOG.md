@@ -6,12 +6,12 @@ Release notes for `ondagent/api` (Spanish, the project's working language). The 
 
 ### Added
 - **Contrato publicado y versionado (split de repositorios):** `docs/contract/api-contract.json` lista rutas, guardas de auth, flags y las 7 tools MCP con su schema, bajo `apiVersion` = `VERSION`. Un test de Go (`TestContractFileMatchesRoutes`) falla si el archivo queda desactualizado respecto del router. `ondagent/web` fija la versión que apunta y verifica sus rutas contra este archivo en CI.
-- Test `apps/api/test/no-privy.test.ts`: el backend y el agente no contienen ni firmante ni secretos de Privy (la aserción vivía en los tests de la web y se movió acá porque necesita este código).
+- CI verifica que el código del backend Go y del agente no introduzca referencias al firmante de la web.
 
 ### Changed
-- **Repositorio dividido en tres:** este repo conserva `backend-go/`, `apps/api/`, `agent/`, `deploy/`, `docs/specs`, `VERSION` y el CHANGELOG, con la historia de esas rutas. La web pasó a `ondagent/web` y la landing a `ondagent/landing`. La versión no cambia (0.13.1).
-- Los Dockerfiles ya no copian `apps/web`: bajan el código fuente de `ondagent/web` (tarball de GitHub, sin sintaxis exclusiva de BuildKit) en el tag `WEB_REF` (por defecto `v0.13.1`). El overlay kind y el runtime siguen igual.
-- `package.json` raíz queda como `onda-api` y construye solo la API Node (build de rollback). `pnpm-lock.yaml` se regeneró sin la web.
+- **Repositorio dividido en tres:** la web pasó a `ondagent/web` y la landing a `ondagent/landing`. La versión del contrato de API no cambia (0.13.1).
+- **API solo Go:** se retiran Fastify, su imagen de rollback y el workspace Node del backend. Se conservan el contrato HTTP/MCP y los fixtures históricos como pruebas Go offline.
+- La imagen Go non-root no construye Web; acepta un dist precompilado con SHA-256 verificado para conservar el mismo origen. CI usa un dist sintético y prueba arranque y persistencia en un volumen nuevo. El runbook prepara un candidato local desde el SHA probado y define promoción manual por digest y rollback Go con un solo escritor.
 - CI propio: jobs `node`, `go` (incluye la verificación del contrato) y `go-image`. Producción sigue desplegándose desde el monorepo original; el build de imagen desde estos repos está documentado, no ejecutado, en `deploy/README.md`.
 - Docs: la guía de la web (`docs/dev-setup.md`, `docs/privy-wallet-poc.md`) se movió a `ondagent/web`; la ruta de claves de `tools/devnet-rehearsal` ya no apunta a un directorio de la máquina de quien lo escribió.
 

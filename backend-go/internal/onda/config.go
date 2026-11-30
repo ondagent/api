@@ -7,8 +7,6 @@ import (
 	"strings"
 )
 
-// Config mirrors apps/api/src/config.ts field by field, same env names and
-// same defaults. ServerVersion stays 0.10.1 until full parity ships.
 type Config struct {
 	Port                 int
 	SessionSecret        string
@@ -79,7 +77,6 @@ func defaultJournalMode() string {
 	return "DELETE"
 }
 
-// DefaultConfig reads the process environment exactly like Node does.
 func DefaultConfig() *Config {
 	return &Config{
 		Port:                 int(numEnv("PORT", 3001)),

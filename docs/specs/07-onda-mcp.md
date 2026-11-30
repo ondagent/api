@@ -115,7 +115,7 @@ Los límites por token protegen contra un agente externo en loop; los de spec 05
 
 Cuando se implemente, Onda publica: `/.well-known/oauth-protected-resource` (RFC 9728) apuntando a su authorization server, metadata RFC 8414, DCR (RFC 7591) para que Claude/ChatGPT se registren solos, authorization code + PKCE obligatorio, resource indicators (RFC 8707) con audience = URL canónica del servidor MCP, y los mismos tres scopes de §3.2. Los API tokens v1 conviven (clientes como Cursor/Claude Code con header manual) y la migración es por cliente, sin tocar tools.
 
-**Estado de implementación (v0.9.0, fase 1.3, detrás de `MCP_OAUTH_ENABLED=false`):** implementado en `apps/api/src/oauth.ts` con AS embebido en la API: metadata RFC 9728 (en `/.well-known/oauth-protected-resource` y `/.well-known/oauth-protected-resource/mcp`) y RFC 8414, DCR público (`token_endpoint_auth_method: none`), PKCE S256 obligatorio, `resource` = `<PUBLIC_BASE_URL>/mcp` validado en autorización, token y en cada request, `iss` en el redirect, access token de 1 h y refresh rotativo con detección de reuso, conexión de 90 días máximo, consentimiento en la sesión web con CSRF. `401` con `WWW-Authenticate: Bearer resource_metadata="…"` solo con el flag prendido. No se implementó CIMD (ver reports/AGEN-47.md §3): queda como trabajo si ChatGPT/Claude lo exigen. Solo probado con el cliente OAuth del SDK oficial de MCP; la matriz por cliente sigue sin ejecutar.
+**Estado de implementación (v0.9.0, fase 1.3, detrás de `MCP_OAUTH_ENABLED=false`):** implementado en `backend-go/internal/onda/oauth.go` con AS embebido en la API: metadata RFC 9728 (en `/.well-known/oauth-protected-resource` y `/.well-known/oauth-protected-resource/mcp`) y RFC 8414, DCR público (`token_endpoint_auth_method: none`), PKCE S256 obligatorio, `resource` = `<PUBLIC_BASE_URL>/mcp` validado en autorización, token y en cada request, `iss` en el redirect, access token de 1 h y refresh rotativo con detección de reuso, conexión de 90 días máximo, consentimiento en la sesión web con CSRF. `401` con `WWW-Authenticate: Bearer resource_metadata="…"` solo con el flag prendido. No se implementó CIMD (ver reports/AGEN-47.md §3): queda como trabajo si ChatGPT/Claude lo exigen. Solo probado con el cliente OAuth del SDK oficial de MCP; la matriz por cliente sigue sin ejecutar.
 
 #### 3.5 Hechos del ecosistema verificados (2026-11-27) y fuentes
 
@@ -301,7 +301,7 @@ El agente externo ve: activos del registry, portfolio del usuario (saldos y posi
 
 #### 7.1 Una sola lógica de negocio
 
-Las tools MCP son adaptadores finos sobre los **mismos servicios internos** que usa `apps/api` (mismo patrón que las tools finas de Eve en [03-agent-flows.md](03-agent-flows.md)). Está prohibido reimplementar reglas en la capa MCP: si una regla vive en el backend (registry, slippage, caps, TTL, ownership), la tool la consume, no la copia.
+Las tools MCP son adaptadores finos sobre los **mismos servicios internos** que usa la API HTTP (mismo patrón que las tools finas de Eve en [03-agent-flows.md](03-agent-flows.md)). Está prohibido reimplementar reglas en la capa MCP: si una regla vive en el backend (registry, slippage, caps, TTL, ownership), la tool la consume, no la copia.
 
 | Tool MCP | Servicio / endpoint interno (spec 05) |
 |---|---|

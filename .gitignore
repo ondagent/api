@@ -2,7 +2,7 @@ node_modules/
 dist/
 .env
 *.log
+__pycache__/
 .eve/
 data/
-apps/api/data/
 .devnet-keys/

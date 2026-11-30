@@ -1,6 +1,6 @@
 # Onda en Kubernetes local (kind)
 
-Container Apps sigue siendo el entorno del preview. Este ensayo usa un clúster descartable de un nodo, el mismo [Dockerfile](../Dockerfile) (que baja `ondagent/web` en el build; ver `WEB_REF` en [deploy/README.md](../README.md)) y datos sintéticos. No requiere Azure, ACR, cuentas de la app en producción ni fondos. Sí requiere salida a internet para bajar las imágenes/dependencias y para el boot check de Jupiter.
+Container Apps sigue siendo el entorno del preview. Este ensayo usa un clúster descartable, la [imagen Go con Web](../README.md#same-origin-front-bridge) y datos sintéticos. No requiere Azure, ACR, cuentas de producción ni fondos. Sí requiere salida a internet para bajar imágenes/dependencias y para el boot check de Jupiter. Para un ensayo sin upstreams, usá el smoke Docker del [runbook](../README.md#local-and-pr-verification).
 
 ## Arranque desde cero
 
@@ -13,7 +13,8 @@ cluster=onda-local
 kcfg="$work/kubeconfig"
 kind create cluster --name "$cluster" --kubeconfig "$kcfg" --wait 120s \
   --image kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed
-docker build -f deploy/Dockerfile -t onda:kind .
+ONDA_PLATFORM="linux/$(docker version --format '{{.Server.Arch}}')" \
+  bash deploy/build-go-image.sh onda:kind "$WEB_TARBALL" "$WEB_SHA256"
 kind load docker-image onda:kind --name "$cluster"
 
 kubectl --kubeconfig "$kcfg" create namespace onda
@@ -23,7 +24,7 @@ kubectl --kubeconfig "$kcfg" apply -k deploy/k8s/overlays/kind
 kubectl --kubeconfig "$kcfg" -n onda rollout status deployment/onda --timeout=140s
 ```
 
-La carpeta `base/` es un componente de Kustomize, no un destino de despliegue. El overlay usa el PVC local del StorageClass `standard` de kind y una sola réplica con estrategia `Recreate`. `ReadWriteOnce` restringe el montaje por nodo, no por pod: no escales la app ni montes el mismo volumen desde otra carga para escribir. WAL se configura solo para bases nuevas. No reuses un clúster ni un PVC con datos que quieras conservar.
+`WEB_TARBALL` apunta al dist precompilado de Front y `WEB_SHA256` a su hash publicado. La carpeta `base/` no es un destino de despliegue. El overlay usa el PVC local de kind, una réplica con `Recreate` y un sidecar Node con montaje de solo lectura para inspección SQLite; el contenedor de API no lleva Node. `ReadWriteOnce` restringe el montaje por nodo, no por pod: no escales la app ni montes el volumen desde otro escritor. No reuses un PVC con datos que quieras conservar.
 
 ## Ensayo reproducible
 

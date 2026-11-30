@@ -1,100 +1,54 @@
-# Onda — Azure deploy
+# Onda — Go image, CI and release
 
-Single container: the API serves the Vite web build same-origin when `SERVE_WEB=true`. The API lives in this repository (`ondagent/api`); the web build comes from `ondagent/web` at a pinned ref (`WEB_REF`).
-SQLite at `DATABASE_PATH` (mounted Azure Files share on Container Apps). Env: EXECUTION_ENABLED=false, EXECUTION_MODE=paper, AGENT_MODE=parser, SESSION_SECRET as Container Apps secret only.
+The API image is a static Go binary in distroless, UID/GID 65532, with SQLite at `/data/app.sqlite`. A fresh Docker volume inherits the ownership of `/data`; a bind mount or existing volume masks it. Verify that UID/GID 65532 can write both the DB and its SQLite sidecars on an isolated restore before any rollout.
 
-> **Deploy note — SQLite on Azure Files (refs DIN-25, AGEN-28/AGEN-31):** until further notice, replace revisions with the ordered transition **deactivate the old revision first, then activate the new one**. The app-side fix in 0.5.2 (`busy_timeout` before `journal_mode`, 0-byte recovery, `SQLITE_JOURNAL_MODE=DELETE` default) makes an overlap survivable, but the ordered transition remains recommended: it avoids the brief lock contention entirely and is the only ordering proven end-to-end on the SMB share. Do not rely on multi-revision WAL overlap in prod.
->
-> **Update 0.5.4 (refs DIN-25, AGEN-34):** boot no longer forces a journal-mode switch on an existing database — the 0.5.2 default tried `PRAGMA journal_mode=DELETE` against the production WAL DB and crash-looped with `database is locked` even booting alone, because that switch needs an EXCLUSIVE lock SMB would not grant. Existing DBs now keep their own mode (WAL included; the boot log shows `respecting journal_mode=...`), `SQLITE_JOURNAL_MODE` only applies when creating a new database, and the open+init retries within a ~30s budget (`SQLITE_BOOT_BUDGET_MS`) sized to ride out a revision transition. The ordered transition above is still the recommended sequence, but a botched overlap is no longer a permanent crash-loop: the new revision retries for ~30s and the fleet settles once the old revision lets go.
-
-Build (Node rollback image): `docker build -f deploy/Dockerfile -t onda .`
-Run local: `docker run -p 8080:8080 -e SESSION_SECRET=$(openssl rand -hex 32) -e EXECUTION_ENABLED=false -e EXECUTION_MODE=paper onda`
-
-## Go backend image (parity track, not deployed)
-
-`backend-go/` builds the same API as a static Go binary (see
-`backend-go/MIGRATION-REPORT.md`). No image from it is published from this repository and Container Apps still
-runs the Node image above. When the switch is decided, the build is:
+## Local and PR verification
 
 ```bash
-# from the repo root; the Dockerfile also builds ondagent/web at WEB_REF (default: the tag this release targets)
-docker build -f deploy/Dockerfile.go -t onda-go .
-docker volume create onda-go-data
-docker run -p 127.0.0.1:8080:8080 -e SESSION_SECRET=$(openssl rand -hex 32) \
-  -e EXECUTION_ENABLED=false -e EXECUTION_MODE=paper -v onda-go-data:/data onda-go
+bash deploy/build-go-image.sh onda-go:local
+docker pull python:3.12-slim
+SMOKE_SERVE_WEB=false bash deploy/smoke-image.sh onda-go:local onda-go:local
 ```
 
-Differences from the Node image: the build stage is `golang:1.24-bookworm` running
-`CGO_ENABLED=0 go build ./cmd/onda-api` inside `backend-go/`, and the runtime stage is
-`gcr.io/distroless/static-debian12:nonroot` (UID/GID 65532, no Node, no shell) with the web build copied to `/app/apps/web/dist` for
-`SERVE_WEB=true`. The binary is static, so there is no C toolchain and no argon2 native
-module in the final image. The database contract is unchanged: same SQLite file, same
-schema, no migration step.
+Docker with BuildKit/Buildx, Bash, OpenSSL and Python 3 are sufficient; no Node or pnpm in the API build. The API-only image is for standalone API use, **not** a replacement for the current preview. The smoke runs the unchanged registry boot check against a TLS fixture on an internal Docker network, with no upstream access. It replaces the process on one temporary volume at a time, logs in as the synthetic accounts from earlier runs, and checks SQLite integrity and journal mode after stopping the writer. The Go suite covers the HTTP contract, MCP/OAuth, authenticated SSE and SQLite edge cases. The [kind rehearsal](k8s/README.md) is optional and separate.
 
-A new Docker volume inherits the ownership of `/data` from the image. A bind mount or
-an existing volume masks that directory; on an isolated restore, verify that UID/GID
-65532 can write the database and create its SQLite sidecars. Verify this independently
-on Azure Files before planning a revision change.
+CI runs the two independent checks below on PRs and pushes to `main`. Make them required by these exact names after a normal PR confirms the check contexts; no repository setting is applied by this workflow.
 
-## Building the image from the split repositories
+- **Go checks and API contract** — formatting, full vet, offline Go tests, and kind render.
+- **Go image and offline smoke** — importer tests, image build with a synthetic dist, same-origin shell/asset, non-root boot and a synthetic SQLite write/restart. No Front download, registry push or deploy.
 
-> **Status: documented, not executed.** Production keeps running from the original monorepo
-> (`meschinidino/agent-trading`) until the project owner says otherwise. Nothing below has been run against Azure.
+Node remains only in separate tooling: the TypeScript Eve scaffold under `agent/`, the standalone live script `scripts/e2e-live.mjs`, the independent npm project `tools/devnet-rehearsal/`, and the opt-in kind SQLite rehearsal (host script and local sidecar). None is in the API build, runtime image or required checks.
 
-The monorepo was split into `ondagent/api`, `ondagent/web` and `ondagent/landing`. The container image is built **from this repository**; the web client is pulled in at build time from `ondagent/web`:
+## Same-origin Front bridge
 
-| Build arg | Default | Meaning |
-| --- | --- | --- |
-| `WEB_REPO` | `ondagent/web` | GitHub `owner/repo` the web client comes from. |
-| `WEB_REF` | `v0.13.1` | Tag or commit of `ondagent/web` to bundle. Pin a tag for a release; `main` works for a rehearsal. |
-| `VITE_API_URL` | empty | Leave empty for same-origin serving. |
+Azure metadata observed 2026-11-30: `onda--c-3158z` was Healthy with 100% traffic, one replica, `SERVE_WEB=true`, `WEB_DIST=/app/apps/web/dist` and `PUBLIC_BASE_URL=https://onda.wonderfulsky-b50ff12c.eastus.azurecontainerapps.io`. The pinned image has the Go entrypoint and contains a working Web shell. The separate landing and the static design mockup are not substitutes for that shell.
 
-The Dockerfiles download the web source as a tarball from `codeload.github.com` inside the build (no BuildKit-only syntax, so any Docker builder works), so the build needs network access to GitHub. Each web release must declare the API version it targets (`onda.apiVersion` in the web `package.json`) and this repository publishes its contract at `docs/contract/api-contract.json`; bundle a `WEB_REF` whose `apiVersion` matches this repository's `VERSION`.
+Front supplies `onda-web-dist.tar.gz` published for a full immutable Web commit SHA, with `dist/index.html`, `dist/assets/` and the SHA-256 published separately. Use a trusted producer and check its declared `onda.apiVersion` against this repo's `VERSION` at the selected API SHA. The importer verifies the expected SHA-256 before extracting and rejects paths outside `dist/`, symlinks, hardlinks, special files and duplicate entries. The API build never downloads or compiles Web source. `with-web` installs the verified dist at the existing container path. With the default same-origin artifact, the browser needs no new API domain, redirects, CORS or cookie configuration.
 
-Azure Container Apps build and rollout, in order (the existing resources are listed under *Live resources* below; the names are unchanged):
+The shell handles `/`, `/plan[/]` and the signing link `/confirm/:id`. HTML is revalidated, and `/assets/*` serves only files (missing assets return 404). If Front moves the shell to a proxy later, preserve `/api/v1/*`, `/mcp`, `/.well-known/*`, `/oauth/*`, `/health` and the issuer/callback origin before switching traffic. Forward OAuth URLs, cookies and auth challenges unchanged; keep `/api/v1/events` streaming without buffering, cache or a short timeout. No proxy or separate origin is approved by this runbook. The CI fixture does not establish that a deployable Front artifact or proxy exists.
 
-```bash
-# 1. Build in ACR from a clean checkout of ondagent/api at the release tag (no local Docker needed).
-az acr build -r ondaagenttrading -t onda:<version> -f deploy/Dockerfile.go \
-  --build-arg WEB_REF=v<web-version> .      # Node rollback image: -f deploy/Dockerfile
+## Release candidate (manual, local only)
 
-# 2. Point the app at the new image with the ordered revision transition
-#    (deactivate the old revision first, then activate the new one; see the SQLite note above).
-az containerapp update -g rg-agent-trading-preview -n onda --image ondaagenttrading.azurecr.io/onda:<version>
-```
+There is no GitHub CD workflow, protected production environment, or configured release identity in this repository. The existing Azure path is ACR QuickRun plus a manual Container Apps revision transition. Keep the latter manual; the new path substitutes a locally prepared, smoke-tested image for the ACR rebuild. No push to `main` runs deployment code.
 
-Rollback is the previous image tag (and, for the Go to Node direction, `deploy/Dockerfile` still builds the Node image from this repository). Secrets (`SESSION_SECRET`) stay Container Apps secrets; `EXECUTION_ENABLED` stays `false`. See the `onda-azure-deploy` and `onda-azure-sqlite` procedures before touching a revision.
+1. Select an exact API SHA with a successful **push to main** CI run and record its run ID. Independently verify the real artifact from Front, the Web SHA, matching contract version, and its published SHA-256. A synthetic dist or a source-only Web tag is not a candidate.
+2. From a clean checkout of that API SHA, with read-only GitHub access and the smoke helper already pulled, prepare the candidate:
 
-## Live resources (rg-agent-trading-preview, eastus)
+   ```bash
+   bash deploy/prepare-release.sh "$API_SHA" "$CI_RUN_ID" "$WEB_SHA" "$WEB_RUN_ID" \
+     "$WEB_SHA256" /path/to/new-release-dir
+   ```
 
-App: https://onda.wonderfulsky-b50ff12c.eastus.azurecontainerapps.io/ — “Onda — Tu agente inversor”, running in Container Apps.
-Static design mockup in the same resource group: https://agenttradingprev6cbfcf.z13.web.core.windows.net/ (mockup only; keep it).
+   The script checks the exact API main run and named checks, downloads the named artifact from a green Web main run, and verifies the profile, API version, source SHA and both copies of the expected hash. It builds one Linux amd64 image from the archived API SHA, smoke-tests it with the verified dist, then saves it with `release.json` (source SHAs, runs, Web and image archive SHA-256, image ID). This script does not publish anything.
+3. Only after an independently approved publish step: verify the image archive SHA-256, load it, compare the image ID to `release.json`, and publish **that** image once under a new SHA tag in the approved registry. Capture the registry manifest digest and verify that the pulled digest resolves to the recorded image ID for linux/amd64. The archive SHA-256, local image ID and registry manifest digest are different identifiers. Promote `<registry>/<repository>@sha256:<manifest-digest>`, not a tag, and do not rebuild for production.
 
-Resources created for the app:
+## Production gate and rollback (operator runbook; no automatic path)
 
-- Container Apps environment `onda-env` + app `onda` (Consumption, 0.5 vCPU / 1 GiB, min 1 replica) ≈ USD 15–25/month
-- ACR `ondaagenttrading` (Basic, system identity + AcrPull) ≈ USD 5/month
-- Storage account `ondaagentdata` (Azure Files 5 GiB, SQLite) ≈ USD 1/month
-- Log Analytics `onda-logs` ≈ USD 0–2/month
+Do not proceed without an approved maintenance window and a protected manual production step with independent reviewer, no self-approval, main-only eligibility, concurrency serialization without cancellation, and scoped credentials. Verify those controls outside this repository before wiring a workflow. Without them, this runbook is a design, not authorization to promote. The release record must include the tested candidate digest, Front evidence, the current healthy revision/digest plus a retained known-good Go rollback digest, and an approved, verified SQLite backup/restore plan. Confirm the registry retains both images and verify the exact image pair by local synthetic rehearsal. Approved procedures: `onda-azure-deploy` and `onda-azure-sqlite`.
 
-Estimated total: ~USD 20–30/month. The runtime flags match the local defaults:
-`EXECUTION_ENABLED=false`, `EXECUTION_MODE=paper`, `AGENT_MODE=parser`; `SESSION_SECRET` exists only as a
-Container Apps secret and is never committed.
+1. Re-read traffic, revision mode, actual replica counts and the exact production mount. Retain flags (`EXECUTION_ENABLED=false`, `EXECUTION_MODE=paper`, `AGENT_MODE=parser`), secrets, Web/MCP/OAuth settings and public origin. Confirm backups and journal mode without moving production data to a developer machine.
+2. Quiesce live writes and background writers, stop the old revision, and wait until it has zero replicas and all other writers on the share are gone. Only then bring up the new digest with one replica on the same volume. Do not rely on `maxReplicas=1` or an automatic weight swap for exclusion across revisions. Keep the existing DB journal mode; never remove WAL/SHM to clear a lock.
+3. Before reopening writes, verify the new digest and sole writer, health and safe flags, Web shell/assets, MCP discovery/auth and SSE first events/heartbeat through the public origin using the approved procedure. Record the actual serving revision and traffic separately from the app template.
+4. On failure, keep writes quiesced, stop the candidate and verify zero writers before bringing back the recorded Go digest/revision. Never silently restore an older DB after candidate writes: if they occurred, stop and reconcile them before choosing rollback or forward recovery. Confirm the restored sole writer and original public paths before reopening traffic.
 
-## Teardown
-
-App only (preserves the resource group and the static mockup):
-
-```bash
-az containerapp delete -g rg-agent-trading-preview -n onda --yes
-az containerapp env delete -g rg-agent-trading-preview -n onda-env --yes
-az acr delete -g rg-agent-trading-preview -n ondaagenttrading --yes
-az storage account delete -g rg-agent-trading-preview -n ondaagentdata --yes
-az monitor log-analytics workspace delete -g rg-agent-trading-preview -n onda-logs --force true --yes
-```
-
-Full teardown including the static mockup — only on the project owner's explicit order:
-
-```bash
-az group delete -n rg-agent-trading-preview --yes
-```
+At the metadata snapshot, `onda--b-0048z` was an inactive retained Go revision at `sha256:e4b41f569fa5193f371bd3bb1dd789edb45f2210acd1f69f00b1577e2f2e0144`; the active digest was `sha256:61776794b72cbfea2e5ddad4f42d860a6935b201084b8d37f8308ac7ebdb053a`. These are evidence, not hard-coded targets. A local volume rehearsal does not verify Azure Files locking or give permission to change traffic.

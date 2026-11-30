@@ -60,9 +60,8 @@ Un aporte vencido que nadie prepara sigue pendiente y se ve en `/plan`; no se ej
 ## Ensayo local con fixtures
 
 ```sh
-pnpm install --frozen-lockfile
-pnpm --filter web build
-WEB_DIST="$(pwd)/apps/web/dist"
+# Desde ondagent/api, con un dist compatible ya generado por ondagent/web.
+WEB_DIST=/ruta/absoluta/al/dist
 cd backend-go
 SERVE_WEB=true WEB_DIST="$WEB_DIST" PAPER_PLAN_ENABLED=true \
   PAPER_PLAN_FIXTURE_LISTEN=127.0.0.1:18772 \
