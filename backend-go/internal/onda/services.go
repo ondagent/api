@@ -391,7 +391,12 @@ func (a *App) ExpireStaleConfirmations(now int64) int {
 	for _, c := range rows {
 		cid := c.Str("id")
 		uid := c.Str("user_id")
-		a.db.Run("UPDATE confirmations SET status='expired' WHERE id=? AND status='pending_confirmation'", cid)
+		// The conditional UPDATE is the claim: a second replica (or a confirm
+		// that landed between the SELECT and here) must not append a second
+		// "expired" audit entry for the same confirmation.
+		if a.db.Run("UPDATE confirmations SET status='expired' WHERE id=? AND status='pending_confirmation'", cid) != 1 {
+			continue
+		}
 		AppendAudit(a.db, &cid, &uid, "expired", O())
 		expired := *c
 		expired.vals[expired.idx["status"]] = "expired"
@@ -423,7 +428,7 @@ func (a *App) ExecuteConfirmation(confirmationID string) (*Row, error) {
 	_, _ = a.db.Exec("INSERT INTO orders VALUES(?,?,?,?,?,?,?,?)", orderRowID, cid, "jupiter", reqID, nil, route, "pending", NowIso())
 
 	fail := func(code, detail string, simJSON any, simMode any) (*Row, error) {
-		_, _ = a.db.Exec("INSERT INTO executions VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+		_, _ = a.db.Exec("INSERT INTO executions(id,order_id,mode,tx_signature,slot,fee_lamports,actual_out_atomic,error_detail,simulation_json,simulation_mode,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
 			ID(), orderRowID, "paper", nil, nil, nil, nil, detail, simJSON, simMode, NowIso())
 		a.db.Run("UPDATE orders SET status='failed' WHERE id=?", orderRowID)
 		a.db.Run("UPDATE confirmations SET status='failed', error_code=?, executed_at=? WHERE id=?", code, NowIso(), cid)
@@ -507,7 +512,7 @@ func (a *App) ExecuteConfirmation(confirmationID string) (*Row, error) {
 	simJSON := string(MarshalJS(O(
 		F("err", creditedSim.Err), F("logsTail", tailStrings(creditedSim.Logs, 6)), F("agentWalletErr", agentSim.Err),
 	)))
-	if _, err := tx.Exec("INSERT INTO executions VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+	if _, err := tx.Exec("INSERT INTO executions(id,order_id,mode,tx_signature,slot,fee_lamports,actual_out_atomic,error_detail,simulation_json,simulation_mode,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
 		ID(), orderRowID, "paper", nil, slotVal(creditedSim), nil, c.Str("quoted_out_atomic"), nil, simJSON, simMode, ts); err != nil {
 		return nil, err
 	}

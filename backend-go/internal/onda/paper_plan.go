@@ -46,6 +46,11 @@ CREATE TABLE IF NOT EXISTS paper_plan_offers (
 // condition OpenDb already budgets for: retry inside that budget and fail the
 // boot closed rather than serving a process without its tables.
 func (a *App) initPlanSchema() error {
+	if a.db.isPostgres() {
+		// The versioned migration creates these tables with identity ids and
+		// contribution_day already present, so there is nothing to ALTER here.
+		return nil
+	}
 	started := NowMs()
 	budget := a.cfg.SQLiteBootBudgetMs
 	for attempt := 1; ; attempt++ {
@@ -250,20 +255,34 @@ func (a *App) savePlan(userID, target, effective string, cents int64, capSymbol,
 		return planRevision{}, err
 	}
 	defer tx.Rollback()
-	res, err := tx.Exec(`INSERT INTO paper_plan_revisions(user_id,effective_at,target_symbol,monthly_cents,cap_symbol,cap_bps,contribution_day)
-		SELECT ?,?,?,?,?,?,? WHERE COALESCE((SELECT MAX(id) FROM paper_plan_revisions WHERE user_id=?),0)=?`,
-		userID, effective, target, cents, capSymbol, capBps, day, userID, expected)
-	if err != nil {
-		return planRevision{}, err
-	}
-	if n, err := res.RowsAffected(); err != nil {
-		return planRevision{}, err
-	} else if n != 1 {
-		return planRevision{}, makeErr("PLAN_EDIT_CONFLICT", "El plan cambió. Volvé a abrirlo antes de guardar.", 409)
-	}
-	revision, err := res.LastInsertId()
-	if err != nil {
-		return planRevision{}, err
+	insertRevision := `INSERT INTO paper_plan_revisions(user_id,effective_at,target_symbol,monthly_cents,cap_symbol,cap_bps,contribution_day)
+		SELECT ?,?,?,?,?,?,? WHERE COALESCE((SELECT MAX(id) FROM paper_plan_revisions WHERE user_id=?),0)=?`
+	insertArgs := []any{userID, effective, target, cents, capSymbol, capBps, day, userID, expected}
+	var revision int64
+	if a.db.isPostgres() {
+		// PostgreSQL has no LastInsertId, and the WHERE guard makes the row
+		// conditional, so RETURNING plus ErrNoRows carries both facts the
+		// SQLite path reads back from RowsAffected and LastInsertId.
+		execErr := tx.QueryRow(insertRevision+" RETURNING id", insertArgs...).Scan(&revision)
+		if errors.Is(execErr, sql.ErrNoRows) {
+			return planRevision{}, makeErr("PLAN_EDIT_CONFLICT", "El plan cambió. Volvé a abrirlo antes de guardar.", 409)
+		}
+		if execErr != nil {
+			return planRevision{}, execErr
+		}
+	} else {
+		res, execErr := tx.Exec(insertRevision, insertArgs...)
+		if execErr != nil {
+			return planRevision{}, execErr
+		}
+		if n, changedErr := res.RowsAffected(); changedErr != nil {
+			return planRevision{}, changedErr
+		} else if n != 1 {
+			return planRevision{}, makeErr("PLAN_EDIT_CONFLICT", "El plan cambió. Volvé a abrirlo antes de guardar.", 409)
+		}
+		if revision, execErr = res.LastInsertId(); execErr != nil {
+			return planRevision{}, execErr
+		}
 	}
 	if requestID != "" {
 		if _, err := tx.Exec("INSERT INTO paper_plan_requests(user_id,request_id,revision_id,created_at) VALUES(?,?,?,?)", userID, requestID, revision, effective); err != nil {

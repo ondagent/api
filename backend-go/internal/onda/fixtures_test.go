@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"testing"
 )
 
 // FixtureUpstream is the offline Jupiter/Solana fixture ported from
@@ -148,14 +149,14 @@ func orderJSON(o *JupiterOrder) JObj {
 
 // ServeTest builds an in-memory app with fixture upstreams on a real HTTP
 // server (parity tests run against httptest.NewServer, not mocks of the app).
-func ServeTest(cfgMut func(*Config)) (*App, *httptest.Server, error) {
+func ServeTest(t *testing.T, cfgMut func(*Config)) (*App, *httptest.Server, error) {
 	ResetUpstreamCaches()
 	cfg := DefaultConfig()
 	if cfgMut != nil {
 		cfgMut(cfg)
 	}
 	fx := NewFixtureUpstream()
-	app, err := New(cfg, ":memory:", &fx.Upstream)
+	app, err := New(cfg, testDBTarget(t), &fx.Upstream)
 	if err != nil {
 		return nil, nil, err
 	}

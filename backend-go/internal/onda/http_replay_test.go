@@ -181,7 +181,7 @@ func TestHTTPContractReplay(t *testing.T) {
 		t.Fatalf("unexpected replay fixture: version %q, %d steps", file.Version, len(file.Steps))
 	}
 
-	app, srv, err := ServeTest(func(cfg *Config) {
+	app, srv, err := ServeTest(t, func(cfg *Config) {
 		cfg.MCPEnabled = true
 		cfg.MCPOAuthEnabled = true
 		cfg.PublicBaseURL = "http://onda.test"

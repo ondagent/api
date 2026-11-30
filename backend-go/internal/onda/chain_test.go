@@ -147,7 +147,7 @@ func TestSeedLoginThroughHTTP(t *testing.T) {
 	cfg.RPCFallback = "https://rpc.onda.test"
 	ResetUpstreamCaches()
 	fxUp := NewFixtureUpstream()
-	app, err := New(cfg, path, &fxUp.Upstream)
+	app, err := New(cfg, testDBTargetFromSeed(t, path), &fxUp.Upstream)
 	if err != nil {
 		t.Fatalf("open app on Node seed: %v", err)
 	}
@@ -187,7 +187,8 @@ func TestSeedLoginThroughHTTP(t *testing.T) {
 
 func sessionFromSrv(t *testing.T, app *App, loginBody string) string {
 	t.Helper()
-	s := app.db.GetRow("SELECT id FROM sessions ORDER BY rowid DESC LIMIT 1")
+	userID := strField(mustParse(t, loginBody), "id")
+	s := app.db.GetRow("SELECT id FROM sessions WHERE user_id=? ORDER BY created_at DESC LIMIT 1", userID)
 	if s == nil {
 		t.Fatalf("no session row after login (%s)", loginBody)
 	}

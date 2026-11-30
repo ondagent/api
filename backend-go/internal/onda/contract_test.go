@@ -11,7 +11,7 @@ import (
 // CSRF gates, its error envelopes and codes, and the confirmation state machine.
 
 func TestRouteInventoryIsGuarded(t *testing.T) {
-	app, srv, err := ServeTest(func(cfg *Config) { cfg.MCPEnabled = true })
+	app, srv, err := ServeTest(t, func(cfg *Config) { cfg.MCPEnabled = true })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestRouteInventoryIsGuarded(t *testing.T) {
 }
 
 func TestMalformedAndEdgeBodies(t *testing.T) {
-	app, srv, err := ServeTest(nil)
+	app, srv, err := ServeTest(t, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +151,7 @@ func mapBody(m map[string]string) string {
 }
 
 func TestSessionExpiryAndLogout(t *testing.T) {
-	app, srv, err := ServeTest(nil)
+	app, srv, err := ServeTest(t, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +188,7 @@ func TestSessionExpiryAndLogout(t *testing.T) {
 }
 
 func TestConfirmationStateMachine(t *testing.T) {
-	app, srv, err := ServeTest(nil)
+	app, srv, err := ServeTest(t, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -272,7 +272,7 @@ func TestConfirmationStateMachine(t *testing.T) {
 }
 
 func TestPaperExecutionPath(t *testing.T) {
-	app, srv, err := ServeTest(nil)
+	app, srv, err := ServeTest(t, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -349,7 +349,7 @@ func TestPaperExecutionPath(t *testing.T) {
 }
 
 func TestExecutionEnabledFailsClosed(t *testing.T) {
-	app, srv, err := ServeTest(func(cfg *Config) { cfg.ExecutionEnabled = true })
+	app, srv, err := ServeTest(t, func(cfg *Config) { cfg.ExecutionEnabled = true })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -372,7 +372,7 @@ func TestExecutionEnabledFailsClosed(t *testing.T) {
 }
 
 func TestNoTransactionFailsWithoutDebit(t *testing.T) {
-	app, srv, err := ServeTest(nil)
+	app, srv, err := ServeTest(t, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -407,7 +407,7 @@ func TestNoTransactionFailsWithoutDebit(t *testing.T) {
 }
 
 func TestConnectedWalletContract(t *testing.T) {
-	app, srv, err := ServeTest(nil)
+	app, srv, err := ServeTest(t, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -441,7 +441,7 @@ func TestConnectedWalletContract(t *testing.T) {
 }
 
 func TestWalletsExposeAddressesOnlyBehindSession(t *testing.T) {
-	app, srv, err := ServeTest(nil)
+	app, srv, err := ServeTest(t, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -466,7 +466,7 @@ func TestWalletsExposeAddressesOnlyBehindSession(t *testing.T) {
 }
 
 func TestRateLimitPerUser(t *testing.T) {
-	app, srv, err := ServeTest(nil)
+	app, srv, err := ServeTest(t, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

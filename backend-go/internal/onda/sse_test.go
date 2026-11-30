@@ -104,7 +104,7 @@ func noEvent(t *testing.T, events <-chan sseEvent, name string, window time.Dura
 }
 
 func TestSSEUnauthorized(t *testing.T) {
-	app, srv, err := ServeTest(nil)
+	app, srv, err := ServeTest(t, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +119,7 @@ func TestSSEUnauthorized(t *testing.T) {
 }
 
 func TestSSEIsolationAndLifecycle(t *testing.T) {
-	app, srv, err := ServeTest(func(cfg *Config) {
+	app, srv, err := ServeTest(t, func(cfg *Config) {
 		cfg.SSEHeartbeatMs = 300
 		cfg.SSEPriceTickMs = 60_000 // price ticks are covered by the long probe
 	})
@@ -185,7 +185,7 @@ func TestSSELongLived(t *testing.T) {
 	if testing.Short() {
 		t.Skip("long-lived SSE probe (93s) skipped in -short mode")
 	}
-	app, srv, err := ServeTest(func(cfg *Config) {
+	app, srv, err := ServeTest(t, func(cfg *Config) {
 		cfg.SSEHeartbeatMs = 5_000
 		cfg.SSEPriceTickMs = 2_000
 	})

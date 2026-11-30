@@ -18,7 +18,7 @@ func TestSessionCookiePublicOrigin(t *testing.T) {
 		{"HTTP loopback with proxy metadata", "http://localhost:5173", "https", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			app, srv, err := ServeTest(func(cfg *Config) {
+			app, srv, err := ServeTest(t, func(cfg *Config) {
 				cfg.PublicBaseURL = tc.origin
 				cfg.TrustProxy = true
 				cfg.PaperPlanEnabled = false

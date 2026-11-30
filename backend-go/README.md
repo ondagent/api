@@ -14,6 +14,7 @@ deliberately small and widely maintained:
 | Go standard library (`net/http`, `crypto/*`, `encoding/json` subset) | HTTP, sessions, hashing | — |
 | `modernc.org/sqlite` v1.38 | SQLite driver: same file format as `node:sqlite`, no CGO | none |
 | `golang.org/x/crypto` (argon2) | verifies/creates the PHC argon2id hashes npm `argon2` writes | none |
+| `github.com/jackc/pgx/v5` v5.7 | PostgreSQL driver for the opt-in backend (BER-13); SQLite stays the default | none |
 
 Everything compiles with `CGO_ENABLED=0`, so the binary is static and runs on a distroless
 base without a C toolchain. There is no ORM and no web framework: routing is
@@ -64,8 +65,11 @@ The process refuses to start unless Jupiter verifies USDC, SPYx, AAPLx and NVDAx
 
 ## Database
 
-The Go binary opens the same SQLite format and applies its idempotent schema setup.
-The boot rules are:
+SQLite is the default and the only engine BER-10 uses: the Go binary opens the same file
+format and applies its idempotent schema setup. PostgreSQL is **opt-in** (`ONDA_DB_BACKEND=postgres`
+plus `DATABASE_URL`) behind a versioned schema and an import tool; see
+[POSTGRES-REHEARSAL.md](POSTGRES-REHEARSAL.md) for what it covers, how to rehearse it locally
+and what is still missing for overlapping revisions. The SQLite boot rules are:
 
 - `busy_timeout` is set before anything else;
 - an existing database keeps its journal mode (classified from header bytes 18/19) and is
@@ -81,9 +85,14 @@ The boot rules are:
 ## Tests and probes
 
 ```bash
-go test ./... -short          # full offline suite (~6 s): no network, no Jupiter calls
-go test ./...                 # same plus the 93 s long-lived SSE probe
+go test ./... -short            # full offline suite (~6 s): no network, no Jupiter calls
+go test ./...                   # same plus the 93 s long-lived SSE probe
+scripts/rehearsal-postgres.sh   # same suite on PostgreSQL, plus migrate/import/verify
 ```
+
+With `ONDA_TEST_PG_URL` set, the suite hands each test its own migrated PostgreSQL schema
+instead of `:memory:`, so the HTTP, MCP, OAuth, SSE and paper-plan tests run on both engines.
+Without it, every PostgreSQL test skips.
 
 The suite injects Jupiter and Solana RPC fixtures and uses loopback HTTP. The HTTP
 replay exercises 76 scripted requests and checks status, cookie names and normalized

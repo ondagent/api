@@ -17,7 +17,7 @@ func newPlanApp(t *testing.T, fixture *FixtureUpstream) (*App, *httptest.Server)
 	t.Helper()
 	cfg := DefaultConfig()
 	cfg.PaperPlanEnabled, cfg.MCPEnabled = true, true
-	app, err := New(cfg, ":memory:", &fixture.Upstream)
+	app, err := New(cfg, testDBTarget(t), &fixture.Upstream)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -388,7 +388,7 @@ func TestPaperPlanScreenEndpoints(t *testing.T) {
 }
 func TestPaperPlanOff(t *testing.T) {
 	t.Setenv("PAPER_PLAN_ENABLED", "")
-	app, s, err := ServeTest(nil)
+	app, s, err := ServeTest(t, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -414,7 +414,7 @@ func TestPaperPlanBrowserHost(t *testing.T) {
 	cfg := DefaultConfig()
 	cfg.MCPEnabled = true
 	cfg.PublicBaseURL = "http://" + addr
-	app, err := New(cfg, ":memory:", &NewFixtureUpstream().Upstream)
+	app, err := New(cfg, testDBTarget(t), &NewFixtureUpstream().Upstream)
 	if err != nil {
 		t.Fatal(err)
 	}

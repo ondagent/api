@@ -75,28 +75,7 @@ func (a *App) monthReport(userID, month string) (JObj, error) {
 			segments = segments[1:]
 		}
 	}
-	rows, err = tx.Query(`WITH ledger AS (
-		SELECT *,CASE WHEN kind IN ('paper_buy_debit','paper_sell_debit') AND substr(confirmation_id,-6)=':debit'
-		THEN substr(confirmation_id,1,length(confirmation_id)-6) ELSE COALESCE(confirmation_id,id) END AS trade_id
-		FROM paper_ledger WHERE user_id=? AND created_at>=? AND created_at<? AND kind<>'paper_faucet'
-		UNION ALL
-		SELECT c.id,c.user_id,c.wallet_id,'unreconciled',NULL,NULL,'',NULL,NULL,NULL,c.executed_at,c.id
-		FROM confirmations c WHERE c.user_id=? AND c.status='executed' AND c.mode='paper'
-		AND c.executed_at>=? AND c.executed_at<? AND NOT EXISTS (
-			SELECT 1 FROM paper_ledger WHERE user_id=c.user_id AND confirmation_id IN (c.id,c.id||':debit')
-		)
-	)
-	SELECT l.trade_id,l.kind,COALESCE(l.mint,''),l.amount_atomic,l.wallet_id,l.created_at,
-		COALESCE(c.side,''),COALESCE(c.symbol,''),COALESCE(c.wallet_id,''),COALESCE(c.input_mint,''),
-		COALESCE(c.output_mint,''),COALESCE(c.amount_in_atomic,''),COALESCE(e.actual_out_atomic,''),
-		e.fee_lamports,COALESCE(c.status='executed' AND c.mode='paper' AND c.executed_at=l.created_at AND
-		w.mode='paper' AND o.status='confirmed' AND e.mode='paper' AND e.created_at=l.created_at,0)
-	FROM ledger l
-	LEFT JOIN confirmations c ON c.id=l.trade_id AND c.user_id=l.user_id
-	LEFT JOIN wallets w ON w.id=l.wallet_id AND w.user_id=l.user_id
-	LEFT JOIN orders o ON o.confirmation_id=c.id
-	LEFT JOIN executions e ON e.order_id=o.id AND e.rowid=(SELECT MAX(rowid) FROM executions WHERE order_id=o.id)
-		AND (SELECT COUNT(*) FROM executions WHERE order_id=o.id)=1`, userID, from, to, userID, from, to)
+	rows, err = tx.Query(monthLedgerSQL(a.db), userID, from, to, userID, from, to)
 	if err != nil {
 		return nil, err
 	}
@@ -217,4 +196,42 @@ func (a *App) monthReport(userID, month string) (JObj, error) {
 		F("reconciledFills", reconciled), F("unreconciledFills", unreconciled),
 		F("fees", O(F("knownLamports", known), F("totalLamports", total),
 			F("fillsWithKnownFee", knownCount), F("fillsWithoutKnownFee", missingCount)))), nil
+}
+
+// monthLedgerSQL returns the monthly ledger rollup for the active engine.
+// SQLite counts a negative substr start from the end of the string and has no
+// boolean type; PostgreSQL needs right()/left() and a boolean fallback for the
+// same three expressions. Everything else in the statement is portable, and
+// the rowid dependency is rewritten to the seq column for PostgreSQL.
+func monthLedgerSQL(db *DB) string {
+	isDebit := "substr(confirmation_id,-6)=':debit'"
+	trimLegSuffix := "substr(confirmation_id,1,length(confirmation_id)-6)"
+	confirmedFallback := "0"
+	if db.isPostgres() {
+		isDebit = "right(confirmation_id,6)=':debit'"
+		trimLegSuffix = "left(confirmation_id,char_length(confirmation_id)-6)"
+		confirmedFallback = "false"
+	}
+	return `WITH ledger AS (
+		SELECT *,CASE WHEN kind IN ('paper_buy_debit','paper_sell_debit') AND ` + isDebit + `
+		THEN ` + trimLegSuffix + ` ELSE COALESCE(confirmation_id,id) END AS trade_id
+		FROM paper_ledger WHERE user_id=? AND created_at>=? AND created_at<? AND kind<>'paper_faucet'
+		UNION ALL
+		SELECT c.id,c.user_id,c.wallet_id,'unreconciled',NULL,NULL,'',NULL,NULL,NULL,c.executed_at,c.id
+		FROM confirmations c WHERE c.user_id=? AND c.status='executed' AND c.mode='paper'
+		AND c.executed_at>=? AND c.executed_at<? AND NOT EXISTS (
+			SELECT 1 FROM paper_ledger WHERE user_id=c.user_id AND confirmation_id IN (c.id,c.id||':debit')
+		)
+	)
+	SELECT l.trade_id,l.kind,COALESCE(l.mint,''),l.amount_atomic,l.wallet_id,l.created_at,
+		COALESCE(c.side,''),COALESCE(c.symbol,''),COALESCE(c.wallet_id,''),COALESCE(c.input_mint,''),
+		COALESCE(c.output_mint,''),COALESCE(c.amount_in_atomic,''),COALESCE(e.actual_out_atomic,''),
+		e.fee_lamports,COALESCE(c.status='executed' AND c.mode='paper' AND c.executed_at=l.created_at AND
+		w.mode='paper' AND o.status='confirmed' AND e.mode='paper' AND e.created_at=l.created_at,` + confirmedFallback + `)
+	FROM ledger l
+	LEFT JOIN confirmations c ON c.id=l.trade_id AND c.user_id=l.user_id
+	LEFT JOIN wallets w ON w.id=l.wallet_id AND w.user_id=l.user_id
+	LEFT JOIN orders o ON o.confirmation_id=c.id
+	LEFT JOIN executions e ON e.order_id=o.id AND e.rowid=(SELECT MAX(rowid) FROM executions WHERE order_id=o.id)
+		AND (SELECT COUNT(*) FROM executions WHERE order_id=o.id)=1`
 }

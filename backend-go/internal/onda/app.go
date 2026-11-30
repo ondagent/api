@@ -57,10 +57,23 @@ func New(cfg *Config, dbPath string, up *Upstream) (*App, error) {
 	if cfg == nil {
 		cfg = DefaultConfig()
 	}
-	if dbPath == "" {
-		dbPath = cfg.DatabasePath
+	// A postgres:// path is accepted so a rehearsal or a test can pick the
+	// engine per app instance without touching the process environment.
+	usePostgres := cfg.Backend == DialectPostgres || strings.HasPrefix(dbPath, "postgres://") || strings.HasPrefix(dbPath, "postgresql://")
+	var db *DB
+	var err error
+	if usePostgres {
+		dsn := cfg.DatabaseURL
+		if strings.HasPrefix(dbPath, "postgres://") || strings.HasPrefix(dbPath, "postgresql://") {
+			dsn = dbPath
+		}
+		db, err = OpenPg(dsn, cfg)
+	} else {
+		if dbPath == "" {
+			dbPath = cfg.DatabasePath
+		}
+		db, err = OpenDb(dbPath, cfg)
 	}
-	db, err := OpenDb(dbPath, cfg)
 	if err != nil {
 		return nil, err
 	}

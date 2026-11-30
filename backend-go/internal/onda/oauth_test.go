@@ -61,7 +61,7 @@ func issueMCPToken(t *testing.T, srv *httptest.Server, headers map[string]string
 }
 
 func TestMCPDisabledAndTokenContract(t *testing.T) {
-	app, srv, err := ServeTest(nil) // MCP_ENABLED=false
+	app, srv, err := ServeTest(t, nil) // MCP_ENABLED=false
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestMCPDisabledAndTokenContract(t *testing.T) {
 }
 
 func TestMCPTokenLifecycle(t *testing.T) {
-	app, srv, err := ServeTest(func(cfg *Config) {
+	app, srv, err := ServeTest(t, func(cfg *Config) {
 		cfg.MCPEnabled = true
 		cfg.PublicBaseURL = "http://onda.test"
 	})
@@ -199,7 +199,7 @@ func projStatus(app *App, id string) string {
 }
 
 func TestMCPRateLimitAndIdempotentPropose(t *testing.T) {
-	app, srv, err := ServeTest(func(cfg *Config) { cfg.MCPEnabled = true })
+	app, srv, err := ServeTest(t, func(cfg *Config) { cfg.MCPEnabled = true })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +225,7 @@ func TestMCPRateLimitAndIdempotentPropose(t *testing.T) {
 }
 
 func TestMCPEndpointsMethodMatrix(t *testing.T) {
-	app, srv, err := ServeTest(func(cfg *Config) { cfg.MCPEnabled = true })
+	app, srv, err := ServeTest(t, func(cfg *Config) { cfg.MCPEnabled = true })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +269,7 @@ func registerOAuthClient(t *testing.T, srv *httptest.Server, redirects []string)
 }
 
 func TestOAuthDisabledIsAll404(t *testing.T) {
-	app, srv, err := ServeTest(nil)
+	app, srv, err := ServeTest(t, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +292,7 @@ func TestOAuthDisabledIsAll404(t *testing.T) {
 }
 
 func TestOAuthDiscoveryAndDCR(t *testing.T) {
-	app, srv, err := ServeTest(func(cfg *Config) {
+	app, srv, err := ServeTest(t, func(cfg *Config) {
 		cfg.MCPOAuthEnabled = true
 		cfg.PublicBaseURL = "http://onda.test"
 	})
@@ -341,7 +341,7 @@ func TestOAuthDiscoveryAndDCR(t *testing.T) {
 }
 
 func TestOAuthAuthorizationCodeFlow(t *testing.T) {
-	app, srv, err := ServeTest(func(cfg *Config) {
+	app, srv, err := ServeTest(t, func(cfg *Config) {
 		cfg.MCPOAuthEnabled = true
 		cfg.MCPEnabled = true
 		cfg.PublicBaseURL = "http://onda.test"
@@ -429,7 +429,7 @@ func TestOAuthAuthorizationCodeFlow(t *testing.T) {
 
 	// A clean flow: authorize -> exchange -> use -> refresh -> replay.
 	access, refresh := fullOAuthGrant(t, srv, user, client, challenge, redirect, verifier)
-	grantRows := app.db.AllRows("SELECT id FROM oauth_grants ORDER BY rowid DESC LIMIT 1")
+	grantRows := app.db.AllRows("SELECT id FROM oauth_grants ORDER BY created_at DESC LIMIT 1")
 	if len(grantRows) != 1 {
 		t.Fatal("no grant row created")
 	}

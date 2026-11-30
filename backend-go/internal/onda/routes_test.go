@@ -62,7 +62,7 @@ var NodeRoutes = []NodeRoute{
 // TestNodeRouteInventory ensures every Node path is served here with the same
 // guard (public / session / bearer), so no endpoint is silently dropped.
 func TestNodeRouteInventory(t *testing.T) {
-	app, srv, err := ServeTest(func(cfg *Config) {
+	app, srv, err := ServeTest(t, func(cfg *Config) {
 		cfg.MCPEnabled = true
 		cfg.MCPOAuthEnabled = true
 		cfg.DemoModeEnabled = true

@@ -8,9 +8,17 @@ import (
 )
 
 type Config struct {
-	Port                 int
-	SessionSecret        string
-	DatabasePath         string
+	Port          int
+	SessionSecret string
+	DatabasePath  string
+	// Backend is DialectSQLite (default) or DialectPostgres. PostgreSQL also
+	// needs DatabaseURL; SQLite keeps using DatabasePath.
+	Backend              string
+	DatabaseURL          string
+	PGAutoMigrate        bool
+	PGMaxOpenConns       int
+	PGMaxIdleConns       int
+	PGConnMaxLifetimeMs  int64
 	RPCURL               string
 	RPCFallback          string
 	WalletDevnetRPCURL   string
@@ -77,11 +85,34 @@ func defaultJournalMode() string {
 	return "DELETE"
 }
 
+// NormalizeBackend accepts the two engines this build supports and reports an
+// error for anything else, so a typo never silently falls back to SQLite.
+func NormalizeBackend(raw string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "sqlite", "sqlite3":
+		return DialectSQLite, nil
+	case "postgres", "postgresql", "pg":
+		return DialectPostgres, nil
+	}
+	return "", fmt.Errorf("unsupported ONDA_DB_BACKEND=%q: use sqlite or postgres", raw)
+}
+
 func DefaultConfig() *Config {
+	backend, err := NormalizeBackend(envOr("ONDA_DB_BACKEND", ""))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "[db] WARNING: %v; keeping SQLite\n", err)
+		backend = DialectSQLite
+	}
 	return &Config{
 		Port:                 int(numEnv("PORT", 3001)),
 		SessionSecret:        envOr("SESSION_SECRET", "dev-only-change-me-at-least-32-chars!!"),
 		DatabasePath:         envOr("DATABASE_PATH", "./data/app.sqlite"),
+		Backend:              backend,
+		DatabaseURL:          envOr("DATABASE_URL", ""),
+		PGAutoMigrate:        os.Getenv("ONDA_DB_AUTO_MIGRATE") == "true",
+		PGMaxOpenConns:       int(numEnv("ONDA_PG_MAX_OPEN_CONNS", 10)),
+		PGMaxIdleConns:       int(numEnv("ONDA_PG_MAX_IDLE_CONNS", 10)),
+		PGConnMaxLifetimeMs:  int64(numEnv("ONDA_PG_CONN_MAX_LIFETIME_MS", 0)),
 		RPCURL:               envOr("SOLANA_RPC_URL", "https://api.mainnet-beta.solana.com"),
 		RPCFallback:          envOr("SOLANA_RPC_FALLBACK_URL", "https://solana-rpc.publicnode.com"),
 		WalletDevnetRPCURL:   envOr("WALLET_DEVNET_RPC_URL", "https://api.devnet.solana.com"),

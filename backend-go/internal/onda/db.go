@@ -25,6 +25,9 @@ import (
 type DB struct {
 	*sql.DB
 	cfg *Config
+	// dialect is DialectSQLite ("" counts as SQLite) or DialectPostgres.
+	// It decides statement rewriting and engine-specific helpers.
+	dialect string
 }
 
 type ApiError struct {
@@ -327,26 +330,6 @@ func (db *DB) initSchema() error {
 	return nil
 }
 
-func (db *DB) tableCols(table string) (map[string]bool, error) {
-	rows, err := db.Query("PRAGMA table_info(" + table + ")")
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[string]bool{}
-	for rows.Next() {
-		var cid int
-		var name, typ string
-		var notnull int
-		var dflt sql.NullString
-		var pk int
-		if err := rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk); err == nil {
-			out[name] = true
-		}
-	}
-	return out, nil
-}
-
 // Row is a scanned SQLite row as ordered columns.
 type Row struct {
 	cols []string
@@ -489,30 +472,51 @@ func (db *DB) RunE(query string, args ...any) (int64, error) {
 
 // AppendAudit ports appendAudit: sha256(prev + "|" + ordered JSON), genesis
 // "GENESIS", insertion key order confirmationId,userId,event,payload,created.
+const auditInsert = "INSERT INTO audit_log(id,confirmation_id,user_id,event,payload,prev_hash,record_hash,created_at) VALUES(?,?,?,?,?,?,?,?)"
+
 func AppendAudit(db *DB, confirmationID *string, userID *string, event string, payload any) string {
+	created := NowIso()
+	if db.isPostgres() {
+		return appendAuditLocked(db, confirmationID, userID, event, payload, created)
+	}
 	var prev string
-	last := db.GetRow("SELECT record_hash FROM audit_log ORDER BY rowid DESC LIMIT 1")
-	if last != nil {
+	if last := db.GetRow("SELECT record_hash FROM audit_log ORDER BY rowid DESC LIMIT 1"); last != nil {
 		prev = last.Str("record_hash")
 	}
 	if prev == "" {
 		prev = "GENESIS"
 	}
-	created := NowIso()
-	var cid, uid any
-	if confirmationID != nil {
-		cid = *confirmationID
+	rec, payloadJSON := auditRecord(prev, confirmationID, userID, event, payload, created)
+	_, _ = db.Exec(auditInsert, ID(), confirmationID, userID, event, payloadJSON, prev, rec, created)
+	return rec
+}
+
+// appendAuditLocked serializes the read-head/append pair across processes with
+// a transaction-scoped advisory lock, so two replicas appending at once still
+// leave one linear chain. SQLite needs none of it: the single writer plus the
+// busy timeout already order the appends.
+func appendAuditLocked(db *DB, confirmationID *string, userID *string, event string, payload any, created string) string {
+	tx, err := db.Begin()
+	if err != nil {
+		return ""
 	}
-	if userID != nil {
-		uid = *userID
+	defer tx.Rollback()
+	if _, err := tx.Exec("SELECT pg_advisory_xact_lock(?)", auditLockKey); err != nil {
+		return ""
 	}
-	body := MarshalJS(O(F("confirmationId", cid), F("userId", uid), F("event", event), F("payload", orEmptyObj(payload)), F("created", created)))
-	rec := HashRecord(prev, string(body))
-	var payloadJSON string
-	pj := MarshalJS(orEmptyObj(payload))
-	payloadJSON = string(pj)
-	_, _ = db.Exec("INSERT INTO audit_log(id,confirmation_id,user_id,event,payload,prev_hash,record_hash,created_at) VALUES(?,?,?,?,?,?,?,?)",
-		ID(), confirmationID, userID, event, payloadJSON, prev, rec, created)
+	prev := "GENESIS"
+	if last := tx.GetRow("SELECT record_hash FROM audit_log ORDER BY seq DESC LIMIT 1"); last != nil {
+		if h := last.Str("record_hash"); h != "" {
+			prev = h
+		}
+	}
+	rec, payloadJSON := auditRecord(prev, confirmationID, userID, event, payload, created)
+	if _, err := tx.Exec(auditInsert, ID(), confirmationID, userID, event, payloadJSON, prev, rec, created); err != nil {
+		return ""
+	}
+	if err := tx.Commit(); err != nil {
+		return ""
+	}
 	return rec
 }
 
@@ -525,7 +529,13 @@ func orEmptyObj(p any) any {
 
 // VerifyAuditChain recomputes the chain over stored rows in rowid order.
 func VerifyAuditChain(db *DB) bool {
-	rows := db.AllRows("SELECT * FROM audit_log ORDER BY rowid ASC")
+	return verifyAuditChainRows(db.AllRows("SELECT * FROM audit_log ORDER BY rowid ASC"))
+}
+
+// verifyAuditChainRows checks an already-ordered slice of audit rows. The
+// importer uses it to verify a freshly copied chain inside the same
+// transaction that copied it, before it is allowed to commit.
+func verifyAuditChainRows(rows []*Row) bool {
 	prev := "GENESIS"
 	for _, r := range rows {
 		if r.Str("prev_hash") != prev {
