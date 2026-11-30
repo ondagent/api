@@ -1,0 +1,213 @@
+name: Deploy to Azure
+
+# Automatic continuous delivery for Onda. A tested API main SHA and the latest tested
+# Web main artifact become one image that is published to ACR by digest, started as a
+# new Container Apps revision at 0% traffic, verified, promoted by name and verified
+# again. Any failure leaves (or puts) traffic on the previous revision.
+# Runbook: deploy/README.md ("Automatic deploy to Azure").
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  schedule:
+    - cron: "11,41 * * * *"
+  workflow_dispatch:
+    inputs:
+      api_sha:
+        description: Full API SHA with a green CI push run on main (default is the latest)
+        required: false
+        type: string
+      force:
+        description: Redeploy a pair that already failed, or the one already deployed
+        required: false
+        type: boolean
+        default: false
+      migrations_applied:
+        description: Confirm that a pending database migration was already applied by hand
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: onda-production-deploy
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Choose what to deploy
+    if: github.repository == 'ondagent/api' && (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      deploy: ${{ steps.plan.outputs.deploy }}
+      api_sha: ${{ steps.plan.outputs.api_sha }}
+      api_run: ${{ steps.plan.outputs.api_run }}
+      web_sha: ${{ steps.plan.outputs.web_sha }}
+      web_run: ${{ steps.plan.outputs.web_run }}
+      web_sha256: ${{ steps.plan.outputs.web_sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Plan
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          INPUT_SHA: ${{ inputs.api_sha }}
+          FORCE: ${{ inputs.force }}
+          MIGRATIONS_APPLIED: ${{ inputs.migrations_applied }}
+          BASELINE_SHA: ${{ vars.ONDA_BASELINE_API_SHA }}
+        run: |
+          set -euo pipefail
+          skip() { echo "::notice::$1"; echo "deploy=false" >> "$GITHUB_OUTPUT"; exit 0; }
+          stop() { echo "::error::$1"; if [[ "$EVENT" == schedule ]]; then skip "$1"; fi; exit 1; }
+
+          ci_runs="$(gh run list -R ondagent/api --workflow ci.yml --branch main --event push --status success -L 30 --json databaseId,headSha)"
+          if [[ -n "$INPUT_SHA" ]]; then
+            api_sha="$INPUT_SHA"
+          else
+            api_sha="$(jq -r '.[0].headSha // empty' <<< "$ci_runs")"
+          fi
+          [[ "$api_sha" =~ ^[0-9a-f]{40}$ ]] || stop "no API main SHA with a green CI push run"
+          api_run="$(jq -r --arg s "$api_sha" '[.[] | select(.headSha == $s)][0].databaseId // empty' <<< "$ci_runs")"
+          [[ -n "$api_run" ]] || stop "API SHA $api_sha has no green CI push run on main among the latest 30"
+          gh run view "$api_run" --repo ondagent/api --json jobs |
+            jq -e '[.jobs[] | select(.conclusion == "success") | .name] | index("Go checks and API contract") != null and index("Go image and offline smoke") != null' >/dev/null ||
+            stop "the required API CI jobs did not both succeed"
+          git merge-base --is-ancestor "$api_sha" origin/main || stop "API SHA is not on main"
+
+          web_runs="$(gh run list -R ondagent/web --workflow ci.yml --branch main --event push --status success -L 1 --json databaseId,headSha)"
+          web_sha="$(jq -r '.[0].headSha // empty' <<< "$web_runs")"
+          web_run="$(jq -r '.[0].databaseId // empty' <<< "$web_runs")"
+          [[ "$web_sha" =~ ^[0-9a-f]{40}$ && "$web_run" =~ ^[0-9]+$ ]] || stop "no green Web main CI run"
+          gh api "repos/ondagent/web/actions/runs/$web_run/artifacts" |
+            jq -e --arg n "onda-web-dist-$web_sha" '[.artifacts[] | select(.name == $n and (.expired | not))] | length == 1' >/dev/null ||
+            stop "the Web dist artifact for $web_sha is missing or expired; re-run the Web CI on main"
+          scratch="$(mktemp -d)"
+          gh run download "$web_run" --repo ondagent/web --name "onda-web-dist-$web_sha" --dir "$scratch"
+          read -r web_sha256 _ < "$scratch/onda-web-dist.tar.gz.sha256"
+          [[ "$web_sha256" =~ ^[0-9a-f]{64}$ ]] || stop "the Web artifact has no valid SHA-256"
+          jq -e --arg v "$(tr -d '[:space:]' < VERSION)" --arg s "$web_sha" '.apiVersion == $v and .sourceSha == $s' "$scratch/metadata.json" >/dev/null ||
+            stop "the Web artifact targets another API version than $(cat VERSION)"
+
+          last="$(git ls-remote --tags origin 'refs/tags/production/*' | awk '{print $2}' | sort | tail -n 1)"
+          last_api=""
+          if [[ -n "$last" ]]; then
+            IFS=- read -r _ last_api _ <<< "$(basename "$last")"
+            last_api="$(git rev-parse "$last_api^{commit}")"
+          fi
+          if [[ "$FORCE" != true && "$last" == *"-${api_sha:0:12}-${web_sha:0:12}" ]]; then
+            skip "already deployed: API ${api_sha:0:12} + Web ${web_sha:0:12}"
+          fi
+          if [[ "$FORCE" != true ]] && git ls-remote --tags origin "refs/tags/production-failed/${api_sha:0:12}-${web_sha:0:12}" | grep -q .; then
+            skip "this pair already failed and was rolled back; fix it or dispatch with force"
+          fi
+
+          base="${last_api:-$BASELINE_SHA}"
+          [[ "$base" =~ ^[0-9a-f]{40}$ ]] || stop "no deployed baseline: set the ONDA_BASELINE_API_SHA variable once"
+          if [[ "$FORCE" != true ]] && ! git merge-base --is-ancestor "$base" "$api_sha"; then
+            stop "API SHA is older than what is deployed (${base:0:12}); refusing to downgrade"
+          fi
+          pending="$(git diff --name-only "$base" "$api_sha" -- backend-go/internal/onda/migrations)"
+          if git diff "$base" "$api_sha" -- backend-go | grep -Eq '^[+-].*ExpectedPostgresSchemaVersion'; then
+            pending="$pending ExpectedPostgresSchemaVersion"
+          fi
+          if [[ -n "$pending" && "$MIGRATIONS_APPLIED" != true ]]; then
+            printf '%s\n' "$pending"
+            stop "database migrations changed between ${base:0:12} and ${api_sha:0:12}; migrations are never automated. Apply them with onda-api migrate, then dispatch with migrations_applied=true"
+          fi
+
+          {
+            echo "deploy=true"
+            echo "api_sha=$api_sha"
+            echo "api_run=$api_run"
+            echo "web_sha=$web_sha"
+            echo "web_run=$web_run"
+            echo "web_sha256=$web_sha256"
+          } >> "$GITHUB_OUTPUT"
+          echo "### Deploy plan: API \`$api_sha\` (CI run $api_run), Web \`$web_sha\` (run $web_run), Web dist SHA-256 \`$web_sha256\`, baseline \`$base\`." >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    name: Build, publish, verify and promote
+    needs: plan
+    if: needs.plan.outputs.deploy == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: production
+    permissions:
+      contents: write
+      actions: read
+      id-token: write
+    env:
+      API_SHA: ${{ needs.plan.outputs.api_sha }}
+      WEB_SHA: ${{ needs.plan.outputs.web_sha }}
+      REGISTRY: ondaagenttrading.azurecr.io
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.api_sha }}
+          persist-credentials: false
+      - name: Smoke fixture image
+        run: docker pull python:3.12-slim
+      - name: Verify CI, build the tested amd64 image once and smoke it offline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          umask 022
+          bash deploy/prepare-release.sh "$API_SHA" "${{ needs.plan.outputs.api_run }}" "$WEB_SHA" \
+            "${{ needs.plan.outputs.web_run }}" "${{ needs.plan.outputs.web_sha256 }}" "$RUNNER_TEMP/onda-release"
+      - name: Azure login (OIDC, no stored secret)
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          allow-no-subscriptions: true
+      - name: Rehearse the production checks without writing
+        env:
+          ONDA_CD_DRY_RUN: "true"
+        run: bash deploy/azure-cd.sh "$REGISTRY/onda@sha256:$(printf '0%.0s' {1..64})" "$API_SHA" "$WEB_SHA"
+      - name: Publish the tested image to ACR and resolve its digest
+        id: publish
+        run: |
+          set -euo pipefail
+          image="$(jq -r .image "$RUNNER_TEMP/onda-release/release.json")"
+          docker image load -i "$RUNNER_TEMP/onda-release/onda-go-image.tar"
+          test "$(docker image inspect --format '{{.Id}}' "$image")" = "$(jq -r .imageId "$RUNNER_TEMP/onda-release/release.json")"
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")" = linux/amd64
+          tag="$REGISTRY/onda:cd-${API_SHA:0:12}-${WEB_SHA:0:12}"
+          az acr login --name "${REGISTRY%%.*}"
+          docker tag "$image" "$tag"
+          docker push "$tag"
+          pushed="$(docker image inspect --format '{{index .RepoDigests 0}}' "$tag")"
+          [[ "$pushed" =~ ^$REGISTRY/onda@sha256:[0-9a-f]{64}$ ]]
+          docker buildx imagetools inspect "$pushed" --raw | jq -e '.mediaType | test("image.manifest|manifest.v2")' >/dev/null
+          echo "image=$pushed" >> "$GITHUB_OUTPUT"
+          echo "Published \`$pushed\` (tag \`$tag\`)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Create the revision, verify it, promote it and verify production
+        env:
+          IMAGE: ${{ steps.publish.outputs.image }}
+        run: bash deploy/azure-cd.sh "$IMAGE" "$API_SHA" "$WEB_SHA"
+      - name: Record the deployed pair
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" \
+            -f ref="refs/tags/production/$(date -u +%Y%m%dT%H%M%SZ)-${API_SHA:0:12}-${WEB_SHA:0:12}" -f sha="$API_SHA" >/dev/null
+      - name: Remember a failed pair so it is not retried every half hour
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" \
+            -f ref="refs/tags/production-failed/${API_SHA:0:12}-${WEB_SHA:0:12}" -f sha="$API_SHA" >/dev/null || true
