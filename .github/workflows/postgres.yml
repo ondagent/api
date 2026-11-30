@@ -1,0 +1,70 @@
+name: PostgreSQL suite
+
+# Runs the Go suite against a real PostgreSQL service, including the importer,
+# the rollback exporter and the cross-process invariants that SQLite cannot
+# exercise (BER-14). It is a separate workflow on purpose: ci.yml and the
+# release workflows are untouched, nothing here is a dependency of image
+# publication, and it only reads the repository.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "backend-go/**"
+      - ".github/workflows/postgres.yml"
+  push:
+    branches: [main]
+    paths:
+      - "backend-go/**"
+      - ".github/workflows/postgres.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  postgres:
+    name: Go suite on PostgreSQL
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend-go
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-only-not-a-secret
+          POSTGRES_DB: onda_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d onda_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      ONDA_TEST_PG_URL: postgres://postgres:ci-only-not-a-secret@127.0.0.1:5432/onda_ci?sslmode=disable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: backend-go/go.mod
+          cache-dependency-path: backend-go/go.sum
+      - name: Suite on PostgreSQL (HTTP, MCP, OAuth, SSE, plan, import, rollback)
+        run: go test ./... -short -vet=off -count=1
+      - name: The PostgreSQL tests ran and were not skipped
+        run: |
+          go test ./internal/onda -short -vet=off -count=1 -v -run 'TestPostgres|TestRollback' | tee "$RUNNER_TEMP/pg.log"
+          if grep -q -- '--- SKIP' "$RUNNER_TEMP/pg.log"; then
+            echo "a PostgreSQL test was skipped: ONDA_TEST_PG_URL did not reach it" >&2
+            exit 1
+          fi
+          grep -q -- '--- PASS: TestRollbackRoundTrip' "$RUNNER_TEMP/pg.log"
