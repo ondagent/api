@@ -27,6 +27,22 @@ var Registry = []TokenInfo{
 	{Symbol: "NVDAx", Name: "NVIDIA xStock", Human: "Nvidia", Mint: "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh", Decimals: 8, Aliases: []string{"NVIDIA", "NVDA"}},
 }
 
+// Eligibility is declared, not verified. Onda has no registered compliance
+// determination for Argentina/xStocks (spec 06 marks it UNVERIFIED) and the
+// user assumes eligibility before operating. Nothing here may claim a verified
+// jurisdiction check until one exists.
+const EligibilityDeclared = "declared"
+
+func eligibilityJSON() JObj {
+	return O(
+		F("status", EligibilityDeclared),
+		F("verified", false),
+		F("basis", "Declaración del usuario: asume elegibilidad (Argentina) para operar xStocks. Onda no verificó jurisdicción ni residencia."),
+		F("basisEn", "User-declared: the user assumes eligibility (Argentina) to trade xStocks. Onda has not verified jurisdiction or residency."),
+		F("source", "api/docs/specs/06-roadmap-risks.md"),
+	)
+}
+
 func ByMint(m string) *TokenInfo {
 	for i := range Registry {
 		if Registry[i].Mint == m {

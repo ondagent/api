@@ -105,64 +105,112 @@ type QuoteResult struct {
 	Warning any
 }
 
-func (a *App) CreateQuote(userID, walletID, symbol string, amountUsd float64, side string) (*Row, any, error) {
-	token := BySymbol(symbol)
+// QuoteRequest is one quote, either against the paper ledger or against the
+// user's connected wallet. Taker is the address Jupiter builds the swap for:
+// in paper mode the server's simulation wallet, in real mode the wallet the
+// user connected, which is also the fee payer of the signed transaction.
+type QuoteRequest struct {
+	UserID    string
+	WalletID  string
+	Symbol    string
+	AmountUSD float64
+	Side      string
+	Taker     string
+	Mode      string // paper | real
+}
+
+func (a *App) CreateQuote(req QuoteRequest) (*Row, any, error) {
+	token := BySymbol(req.Symbol)
 	if token == nil {
 		return nil, nil, makeErr("ASSET_NOT_IN_REGISTRY", "Activo fuera del registry", 400)
 	}
-	if amountUsd > a.cfg.PaperPerProposalUSD {
-		return nil, nil, makeErr("CAP_PER_PROPOSAL", fmt.Sprintf("El tope por propuesta paper es %s USD", JSNumber(a.cfg.PaperPerProposalUSD)), 422)
+	real := req.Mode == execModeReal
+	perProposal, dailyCap := a.cfg.PaperPerProposalUSD, a.cfg.PaperDailyCapUSD
+	if real {
+		perProposal, dailyCap = a.cfg.ExecutionPerProposal, a.cfg.ExecutionDailyCap
+	}
+	if req.AmountUSD > perProposal {
+		label := "El tope por propuesta paper es"
+		if real {
+			label = "El tope por propuesta es"
+		}
+		return nil, nil, makeErr("CAP_PER_PROPOSAL", fmt.Sprintf("%s %s USD", label, JSNumber(perProposal)), 422)
 	}
 	buyAmt := 0.0
-	if side == "buy" {
-		buyAmt = amountUsd
+	if req.Side == "buy" {
+		buyAmt = req.AmountUSD
 	}
-	if dailyPaperSpentUsd(a, userID)+buyAmt > a.cfg.PaperDailyCapUSD {
-		return nil, nil, makeErr("CAP_DAILY", fmt.Sprintf("El tope diario paper es %s USD", JSNumber(a.cfg.PaperDailyCapUSD)), 422)
+	if a.dailySpentUsd(req.UserID, req.Mode)+buyAmt > dailyCap {
+		label := "El tope diario paper es"
+		if real {
+			label = "El tope diario es"
+		}
+		return nil, nil, makeErr("CAP_DAILY", fmt.Sprintf("%s %s USD", label, JSNumber(dailyCap)), 422)
 	}
-	bal := paperBalances(a, userID, walletID)
-	if side == "buy" && bigCmp(bal.USDCAtomic, ToAtomicUsd(amountUsd)) < 0 {
-		return nil, nil, makeErr("INSUFFICIENT_PAPER_BALANCE", fmt.Sprintf("No te alcanza el saldo paper: tenés %s USDC paper", fmt.Sprintf("%.2f", atomicToFloat(bal.USDCAtomic, 6))), 422)
-	}
-	if side == "sell" {
-		priceMap, err := a.up.JupiterPrices([]string{token.Mint})
+	if real {
+		if a.chain().network() == networkDevnet {
+			return nil, nil, makeErr("JUPITER_DEVNET_UNAVAILABLE",
+				"Jupiter no cotiza swaps en devnet: la ejecución real necesita EXECUTION_NETWORK=mainnet.", 503)
+		}
+		if req.Side != "buy" {
+			return nil, nil, makeErr("REAL_SELL_UNSUPPORTED", "La venta con firma de wallet todavía no está habilitada: solo compras.", 422)
+		}
+		if !ValidCanonicalAddress(req.Taker) {
+			return nil, nil, makeErr("WALLET_REQUIRED", "Conectá tu wallet y volvé a cotizar: la compra se arma para tu wallet, no para una del servidor.", 422)
+		}
+		usdcAtomic, _, err := a.onchainWalletBalances(req.Taker)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, makeErr("RPC_UNAVAILABLE", "No pude leer el saldo USDC de tu wallet: "+errMsg(err), 502)
 		}
-		price, ok := priceMap[token.Mint]
-		if !ok {
-			return nil, nil, makeErr("JUPITER_UNAVAILABLE", "Jupiter no devolvió precio en vivo", 502)
+		if bigCmp(usdcAtomic, ToAtomicUsd(req.AmountUSD)) < 0 {
+			return nil, nil, makeErr("INSUFFICIENT_WALLET_BALANCE",
+				fmt.Sprintf("Tu wallet tiene %s USDC y la compra es de %s USD", fmt.Sprintf("%.2f", atomicToFloat(usdcAtomic, 6)), fmt.Sprintf("%.2f", req.AmountUSD)), 422)
 		}
-		var held *PaperPosition
-		for i := range bal.Positions {
-			if bal.Positions[i].Mint == token.Mint {
-				held = &bal.Positions[i]
+	} else {
+		bal := paperBalances(a, req.UserID, req.WalletID)
+		if req.Side == "buy" && bigCmp(bal.USDCAtomic, ToAtomicUsd(req.AmountUSD)) < 0 {
+			return nil, nil, makeErr("INSUFFICIENT_PAPER_BALANCE", fmt.Sprintf("No te alcanza el saldo paper: tenés %s USDC paper", fmt.Sprintf("%.2f", atomicToFloat(bal.USDCAtomic, 6))), 422)
+		}
+		if req.Side == "sell" {
+			priceMap, err := a.up.JupiterPrices([]string{token.Mint})
+			if err != nil {
+				return nil, nil, err
 			}
-		}
-		heldUsd := 0.0
-		if held != nil {
-			heldUsd = atomicToFloat(held.AmountAtomic, token.Decimals) * price
-		}
-		if held == nil || heldUsd < amountUsd-1e-9 {
-			return nil, nil, makeErr("INSUFFICIENT_POSITION", fmt.Sprintf("No tenés %s paper suficiente (tenés ≈ %s USD)", symbol, fmt.Sprintf("%.2f", heldUsd)), 422)
+			price, ok := priceMap[token.Mint]
+			if !ok {
+				return nil, nil, makeErr("JUPITER_UNAVAILABLE", "Jupiter no devolvió precio en vivo", 502)
+			}
+			var held *PaperPosition
+			for i := range bal.Positions {
+				if bal.Positions[i].Mint == token.Mint {
+					held = &bal.Positions[i]
+				}
+			}
+			heldUsd := 0.0
+			if held != nil {
+				heldUsd = atomicToFloat(held.AmountAtomic, token.Decimals) * price
+			}
+			if held == nil || heldUsd < req.AmountUSD-1e-9 {
+				return nil, nil, makeErr("INSUFFICIENT_POSITION", fmt.Sprintf("No tenés %s paper suficiente (tenés ≈ %s USD)", req.Symbol, fmt.Sprintf("%.2f", heldUsd)), 422)
+			}
 		}
 	}
 	inMint, outMint := USDC.Mint, token.Mint
-	if side == "sell" {
+	if req.Side == "sell" {
 		inMint, outMint = token.Mint, USDC.Mint
 	}
 	var amountAtomic string
-	if side == "buy" {
-		amountAtomic = ToAtomicUsd(amountUsd)
+	if req.Side == "buy" {
+		amountAtomic = ToAtomicUsd(req.AmountUSD)
 	} else {
 		priceMap, err := a.up.JupiterPrices([]string{token.Mint})
 		if err != nil {
 			return nil, nil, err
 		}
 		price := priceMap[token.Mint]
-		amountAtomic = JSNumber(math.Floor((amountUsd / price) * math.Pow(10, float64(token.Decimals))))
+		amountAtomic = JSNumber(math.Floor((req.AmountUSD / price) * math.Pow(10, float64(token.Decimals))))
 	}
-	order, err := a.up.JupiterOrder(inMint, outMint, amountAtomic, a.cfg.AgentWallet, a.cfg.SlippageBps)
+	order, err := a.up.JupiterOrder(inMint, outMint, amountAtomic, req.Taker, a.cfg.SlippageBps)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -174,6 +222,14 @@ func (a *App) CreateQuote(userID, walletID, symbol string, amountUsd float64, si
 	if impact > 3 {
 		return nil, nil, makeErr("PRICE_IMPACT_TOO_HIGH", fmt.Sprintf("El impacto en el precio es %s%% (>3%%): la propuesta se rechaza antes del gate", fmt.Sprintf("%.2f", impact)), 422)
 	}
+	if real && !order.HasTransaction {
+		return nil, nil, makeErr("NO_TRANSACTION", "Jupiter no devolvió transacción para firmar: no hay nada que cotizar.", 502)
+	}
+	if real && order.SignatureFeePayer != "" && order.SignatureFeePayer != req.Taker {
+		return nil, nil, makeErr("GASLESS_ORDER_UNSUPPORTED",
+			"Jupiter devolvió una orden con otro pagador de fees: tu wallet no podría firmarla. Reintentá en un momento.", 502)
+	}
+	gas := GasEstimate(order, req.Taker)
 	expiresAt := isoMs(NowMs() + 30000)
 	qid := ID()
 	created := NowIso()
@@ -181,9 +237,10 @@ func (a *App) CreateQuote(userID, walletID, symbol string, amountUsd float64, si
 	if order.HasTransaction {
 		tx = order.Transaction
 	}
-	_, err = a.db.Exec("INSERT INTO quotes VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-		qid, userID, walletID, inMint, outMint, order.InAmount, order.OutAmount, order.OtherAmountThresh,
-		a.cfg.SlippageBps, impactNumber(order.PriceImpactPct), order.RequestID, tx, expiresAt, nil, created)
+	_, err = a.db.Exec("INSERT INTO quotes(id,user_id,wallet_id,input_mint,output_mint,amount_in_atomic,quoted_out_atomic,min_out_atomic,slippage_bps,price_impact_pct,request_id,transaction_b64,expires_at,consumed_at,created_at,signature_fee_lamports,prioritization_fee_lamports,rent_fee_lamports,gas_total_lamports,fee_payer) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+		qid, req.UserID, req.WalletID, inMint, outMint, order.InAmount, order.OutAmount, order.OtherAmountThresh,
+		a.cfg.SlippageBps, impactNumber(order.PriceImpactPct), order.RequestID, tx, expiresAt, nil, created,
+		gas.SignatureFeeLamports, gas.PrioritizationFeeLamports, gas.RentFeeLamports, gas.TotalLamports, gas.FeePayer)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -193,6 +250,56 @@ func (a *App) CreateQuote(userID, walletID, symbol string, amountUsd float64, si
 		warning = fmt.Sprintf("Ojo: el impacto en el precio es %s%%", fmt.Sprintf("%.2f", impact))
 	}
 	return q, warning, nil
+}
+
+// dailySpentUsd sums today's buys for the given mode: the paper ledger in paper
+// mode, executed real confirmations in real mode.
+func (a *App) dailySpentUsd(userID, mode string) float64 {
+	if mode != execModeReal {
+		return dailyPaperSpentUsd(a, userID)
+	}
+	since := isoMs(NowMs() - 86400000)
+	rows := a.db.AllRows("SELECT amount_in_atomic FROM confirmations WHERE user_id=? AND mode=? AND side='buy' AND status='executed' AND executed_at>?", userID, execModeReal, since)
+	total := 0.0
+	for _, r := range rows {
+		total += atomicToFloat(r.Str("amount_in_atomic"), USDC.Decimals)
+	}
+	return total
+}
+
+// quoteGas is the fee breakdown persisted with the quote.
+func quoteGas(q *Row) GasQuote {
+	g := GasQuote{
+		SignatureFeeLamports:      q.Int("signature_fee_lamports"),
+		PrioritizationFeeLamports: q.Int("prioritization_fee_lamports"),
+		RentFeeLamports:           q.Int("rent_fee_lamports"),
+		TotalLamports:             q.Int("gas_total_lamports"),
+		FeePayer:                  q.Str("fee_payer"),
+	}
+	g.PaidByTaker = g.TotalLamports > 0
+	return g
+}
+
+// onchainWalletBalances reads the taker's USDC (execution network mint) and SOL
+// straight from the cluster, in atomic units.
+func (a *App) onchainWalletBalances(address string) (usdcAtomic string, solLamports int64, err error) {
+	cfg := a.chain().rpcConfig()
+	sol, err := a.up.GetSolBalance(cfg, address)
+	if err != nil {
+		return "", 0, err
+	}
+	tokens, err := a.up.GetTokenBalances(cfg, address)
+	if err != nil {
+		return "", 0, err
+	}
+	mint := a.chain().usdcMint()
+	total := "0"
+	for _, t := range tokens {
+		if t.Mint == mint {
+			total = bigAddSigned(total, t.AmountAtomic)
+		}
+	}
+	return total, int64(sol), nil
 }
 
 func impactNumber(s string) float64 {
@@ -402,7 +509,24 @@ func (a *App) ExpireStaleConfirmations(now int64) int {
 		expired.vals[expired.idx["status"]] = "expired"
 		a.hub.Confirmation(uid, &expired)
 	}
-	return len(rows)
+	// A confirmation that was decided but never signed keeps status 'confirmed'
+	// with nothing to send. Once its quote expires the transaction can no longer
+	// be submitted, so it is closed here instead of staying open forever. The
+	// paper path only holds 'confirmed' for the length of one request against a
+	// fresh quote, so it cannot be caught by this sweep.
+	stale := a.db.AllRows("SELECT c.* FROM confirmations c JOIN quotes q ON q.id=c.quote_id WHERE c.status='confirmed' AND q.expires_at<?", isoMs(now))
+	for _, c := range stale {
+		cid := c.Str("id")
+		uid := c.Str("user_id")
+		if a.db.Run("UPDATE confirmations SET status='expired' WHERE id=? AND status='confirmed'", cid) != 1 {
+			continue
+		}
+		AppendAudit(a.db, &cid, &uid, "expired", O(F("reason", "quote_expired_before_signature")))
+		expired := *c
+		expired.vals[expired.idx["status"]] = "expired"
+		a.hub.Confirmation(uid, &expired)
+	}
+	return len(rows) + len(stale)
 }
 
 // ExecuteConfirmation ports executeConfirmation (paper only, fail-closed).

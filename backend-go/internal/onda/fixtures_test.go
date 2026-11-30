@@ -2,6 +2,7 @@ package onda
 
 import (
 	"bytes"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"net/http"
@@ -19,6 +20,15 @@ type FixtureUpstream struct {
 	Upstream
 	OrderFn     func(inMint, outMint, amountAtomic, taker string) (*JupiterOrder, error)
 	PlanPriceFn func(mint string) (float64, int, bool)
+
+	// Chain hooks for the signed-execution path. A zero value keeps the
+	// harness default: 1.5 SOL, no token accounts, no transaction found.
+	SolLamports int64
+	USDCAtomic  func(address string) string
+	USDCMint    string
+	SendFn      func(signedB64 string) (string, error)
+	TxFn        func(signature string) (JObj, bool)
+	SendCount   int
 }
 
 func NewFixtureUpstream() *FixtureUpstream {
@@ -118,12 +128,79 @@ func (f *FixtureUpstream) roundTrip(req *http.Request) (*http.Response, error) {
 				F("value", O(F("err", nil), F("logs", []any{"Program log: fixture ok"}), F("unitsConsumed", float64(1000)))),
 			))))
 		}
+		if method == "sendTransaction" {
+			params, _ := ObjGet(obj, "params").([]any)
+			signed := ""
+			if len(params) > 0 {
+				signed, _ = params[0].(string)
+			}
+			f.SendCount++
+			if f.SendFn != nil {
+				sig, err := f.SendFn(signed)
+				if err != nil {
+					return jsonResp(200, O(F("jsonrpc", "2.0"), F("id", id), F("error", O(F("code", float64(-32002)), F("message", err.Error())))))
+				}
+				return jsonResp(200, O(F("jsonrpc", "2.0"), F("id", id), F("result", sig)))
+			}
+			raw, err := base64.StdEncoding.DecodeString(signed)
+			if err != nil {
+				return jsonResp(200, O(F("jsonrpc", "2.0"), F("id", id), F("error", O(F("code", float64(-32602)), F("message", "invalid tx")))))
+			}
+			sigs, _, err := splitWireTx(raw)
+			if err != nil {
+				return jsonResp(200, O(F("jsonrpc", "2.0"), F("id", id), F("error", O(F("code", float64(-32602)), F("message", "invalid tx")))))
+			}
+			return jsonResp(200, O(F("jsonrpc", "2.0"), F("id", id), F("result", base58Encode(sigs[0]))))
+		}
+		if method == "getTransaction" {
+			params, _ := ObjGet(obj, "params").([]any)
+			sig := ""
+			if len(params) > 0 {
+				sig, _ = params[0].(string)
+			}
+			if f.TxFn != nil {
+				if tx, ok := f.TxFn(sig); ok {
+					return jsonResp(200, O(F("jsonrpc", "2.0"), F("id", id), F("result", tx)))
+				}
+			}
+			return jsonResp(200, O(F("jsonrpc", "2.0"), F("id", id), F("result", nil)))
+		}
+		if method == "getLatestBlockhash" {
+			hash := bytes.Repeat([]byte{1}, 32)
+			blockhash := O(F("blockhash", base58Encode(hash)), F("lastValidBlockHeight", float64(100)))
+			result := O(F("context", O(F("slot", float64(1)))), F("value", blockhash))
+			return jsonResp(200, O(F("jsonrpc", "2.0"), F("id", id), F("result", result)))
+		}
+		if method == "getGenesisHash" {
+			return jsonResp(200, O(F("jsonrpc", "2.0"), F("id", id), F("result", genesisDevnet)))
+		}
 		if method == "getBalance" || method == "getTokenAccountsByOwner" {
 			var value any
 			if method == "getBalance" {
-				value = float64(1500000000)
+				sol := f.SolLamports
+				if sol == 0 {
+					sol = 1500000000
+				}
+				value = float64(sol)
 			} else {
 				value = []any{}
+				params, _ := ObjGet(obj, "params").([]any)
+				address := ""
+				if len(params) > 0 {
+					address, _ = params[0].(string)
+				}
+				if f.USDCAtomic != nil {
+					if amount := f.USDCAtomic(address); amount != "" {
+						tokenAmount := O(F("amount", amount), F("decimals", float64(6)), F("uiAmount", atomicToFloat(amount, 6)))
+						mint := f.USDCMint
+						if mint == "" {
+							mint = USDC.Mint
+						}
+						info := O(F("mint", mint), F("owner", address), F("tokenAmount", tokenAmount))
+						account := O(F("owner", tokenProgram), F("data", O(F("parsed", O(F("info", info))))))
+						value = []any{O(F("account", account))}
+					}
+				}
 			}
 			return jsonResp(200, O(F("jsonrpc", "2.0"), F("id", id), F("result", O(F("value", value)))))
 		}
@@ -144,22 +221,42 @@ func orderJSON(o *JupiterOrder) JObj {
 	if o.HasTransaction {
 		out = append(out, F("transaction", o.Transaction))
 	}
+	if o.HasFeeBreakdown {
+		out = append(out,
+			F("signatureFeeLamports", float64(o.SignatureFeeLamports)),
+			F("signatureFeePayer", o.SignatureFeePayer),
+			F("prioritizationFeeLamports", float64(o.PrioritizationFeeLamports)),
+			F("prioritizationFeePayer", o.PrioritizationFeePayer),
+			F("rentFeeLamports", float64(o.RentFeeLamports)),
+			F("gasless", o.Gasless),
+		)
+	}
 	return out
 }
 
 // ServeTest builds an in-memory app with fixture upstreams on a real HTTP
 // server (parity tests run against httptest.NewServer, not mocks of the app).
 func ServeTest(t *testing.T, cfgMut func(*Config)) (*App, *httptest.Server, error) {
+	app, srv, _, err := serveTestWithUpstream(t, cfgMut, nil)
+	return app, srv, err
+}
+
+// serveTestWithUpstream is ServeTest with the fixture exposed, so a test can
+// shape upstream responses (order transactions, on-chain transactions).
+func serveTestWithUpstream(t *testing.T, cfgMut func(*Config), fxMut func(*FixtureUpstream)) (*App, *httptest.Server, *FixtureUpstream, error) {
 	ResetUpstreamCaches()
 	cfg := DefaultConfig()
 	if cfgMut != nil {
 		cfgMut(cfg)
 	}
 	fx := NewFixtureUpstream()
+	if fxMut != nil {
+		fxMut(fx)
+	}
 	app, err := New(cfg, testDBTarget(t), &fx.Upstream)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	srv := httptest.NewServer(app.Handler())
-	return app, srv, nil
+	return app, srv, fx, nil
 }

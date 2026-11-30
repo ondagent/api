@@ -1,5 +1,5 @@
 {
-  "apiVersion": "0.13.1",
+  "apiVersion": "0.14.0",
   "mcpContractVersion": "1.0.0",
   "routes": [
     {
@@ -68,6 +68,11 @@
     {
       "method": "POST",
       "path": "/api/v1/confirmations/{id}/reject",
+      "auth": "session"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/confirmations/{id}/submit",
       "auth": "session"
     },
     {
@@ -180,6 +185,11 @@
     {
       "method": "POST",
       "path": "/api/v1/wallets",
+      "auth": "session"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/wallets/connected",
       "auth": "session"
     },
     {

@@ -34,6 +34,26 @@ El RPC ya no sirve airdrops, así que el ensayo puede usar una clave de prueba *
 
 Con la variable definida el ensayo no llama a `requestAirdrop`: comprueba el genesis, lee el saldo `finalized` y, si no alcanza para 0,001 SOL más fees, se detiene e imprime la dirección a fondear. El resto no cambia: aprobación de un solo uso, firma etiquetada `automated-test-key`, recibo solo con la transacción `finalized`. La clave se rechaza si el archivo no es 0600 o si está dentro del repo sin estar ignorado por git; no se imprime en logs, eventos ni errores. Sin la variable, el comportamiento es el anterior (clave efímera).
 
+## Ensayo del path del servidor (Go)
+
+Desde `backend-go/`, el mismo ensayo de 0,001 SOL ejecutado con el cliente de RPC
+que usa la API: arma la transferencia, firma con la clave de prueba local
+(sustituto explícito del prompt de Phantom), envía, espera `finalized` y
+reconcilia ambos deltas de saldo. Emite recibo solo si coinciden y nunca reenvía
+ante un resultado desconocido.
+
+```sh
+cd backend-go
+EXECUTION_NETWORK=devnet DEVNET_KEYPAIR_PATH=~/.onda/devnet-test-key.json \
+  go run ./cmd/devnet-rehearsal
+```
+
+La clave se rechaza si no es un archivo 0600 con el formato JSON de
+`solana-keygen`. Este ensayo cubre el envío, la finalidad y la reconciliación del
+código que corre en el servidor; **no** cubre la ruta de Jupiter (no existe en
+devnet), el prompt de Phantom ni un swap de xStock. Su versión offline corre en
+`go test ./internal/onda -run TestDevnetRehearsal`.
+
 ## Intento contra devnet
 
 ```sh

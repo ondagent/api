@@ -26,7 +26,7 @@ import (
 // two replicas never race to alter the same schema.
 
 // ExpectedPostgresSchemaVersion is the migration the binary was built for.
-const ExpectedPostgresSchemaVersion = "0001_init"
+const ExpectedPostgresSchemaVersion = "0003_execution_invariants"
 
 //go:embed migrations/postgres/*.sql
 var pgMigrationsFS embed.FS

@@ -137,13 +137,19 @@ func (a *App) startSweepers() {
 			a.RecordPlanOffers(time.Now().UTC())
 		})
 	}
+	stopReconcile := every(15000, func() {
+		func() {
+			defer func() { _ = recover() }()
+			a.reconcileExecuting(0)
+		}()
+	})
 	stop2 := every(300000, func() {
 		func() {
 			defer func() { _ = recover() }()
 			a.CleanupExpiredDemo("")
 		}()
 	})
-	a.stopSweepers = []func(){stop1, stop2}
+	a.stopSweepers = []func(){stop1, stop2, stopReconcile}
 	if stop3 != nil {
 		a.stopSweepers = append(a.stopSweepers, stop3)
 	}
@@ -233,10 +239,12 @@ func (a *App) Handler() http.Handler {
 	register("GET /api/v1/wallets", a.wrapErr(a.handleListWallets))
 	register("GET /api/v1/connected-wallet/balances", a.wrapErr(a.handleConnectedBalances))
 	register("POST /api/v1/wallets/{id}/deposit", a.wrapErr(a.handleDeposit))
+	register("POST /api/v1/wallets/connected", a.wrapErr(a.handleBindConnectedWallet))
 	register("POST /api/v1/quotes", a.wrapErr(a.handleCreateQuoteRoute))
 	register("POST /api/v1/chat/message", a.wrapErr(a.handleChat))
 	register("POST /api/v1/confirmations/{id}/present", a.wrapErr(a.handlePresent))
 	register("POST /api/v1/confirmations/{id}/confirm", a.wrapErr(a.handleConfirm))
+	register("POST /api/v1/confirmations/{id}/submit", a.wrapErr(a.handleSubmit))
 	register("POST /api/v1/confirmations/{id}/reject", a.wrapErr(a.handleReject))
 	register("GET /api/v1/confirmations/{id}", a.wrapErr(a.handleGetConfirmation))
 	register("GET /api/v1/assets", a.handleAssets)
@@ -911,23 +919,29 @@ func (a *App) handleCreateQuoteRoute(w http.ResponseWriter, r *http.Request) err
 	if err := a.checkQuoteBudget(); err != nil {
 		return err
 	}
-	wallet := paperWalletRow(a, ctx.userID)
-	if wallet == nil {
-		return makeErr("NO_WALLET", "Creá tu paper wallet primero", 422)
-	}
 	symbol := JSStrValue(nz(bodyField(body, "symbol")))
 	amountUsd := JSNumValue(bodyField(body, "amountUsd"))
 	side := "buy"
 	if s, ok := bodyField(body, "side").(string); ok && s == "sell" {
 		side = "sell"
 	}
-	quote, warning, err := a.CreateQuote(ctx.userID, wallet.Str("id"), symbol, amountUsd, side)
+	call := quoteCall{
+		userID:        ctx.userID,
+		walletAddress: JSStrValue(nz(bodyField(body, "walletAddress"))),
+		network:       JSStrValue(nz(bodyField(body, "network"))),
+	}
+	walletID, taker, err := call.taker(a)
 	if err != nil {
 		return err
 	}
-	t := BySymbol(symbol)
-	_ = t
-	writeJSON(w, 200, O(
+	quote, warning, err := a.CreateQuote(QuoteRequest{
+		UserID: ctx.userID, WalletID: walletID, Symbol: symbol,
+		AmountUSD: amountUsd, Side: side, Taker: taker, Mode: a.execMode(),
+	})
+	if err != nil {
+		return err
+	}
+	out := O(
 		F("quoteId", quote.Str("id")),
 		F("inAmount", quote.Str("amount_in_atomic")),
 		F("outAmount", quote.Str("quoted_out_atomic")),
@@ -936,9 +950,14 @@ func (a *App) handleCreateQuoteRoute(w http.ResponseWriter, r *http.Request) err
 		F("priceImpactPct", quote.Num("price_impact_pct")),
 		F("expiresAt", quote.Str("expires_at")),
 		F("warning", warning),
-		F("mode", "paper"),
+		F("mode", a.execMode()),
+		F("gas", quoteGas(quote).JSON()),
 		F("quoteAgeMs", float64(0)),
-	))
+	)
+	if a.execMode() == execModeReal {
+		out = append(out, F("walletAddress", taker))
+	}
+	writeJSON(w, 200, out)
 	return nil
 }
 
@@ -997,10 +1016,16 @@ func (a *App) handleTransactions(w http.ResponseWriter, r *http.Request) error {
 		if c.Str("side") == "buy" {
 			amountUsd = atomicToFloat(c.Str("amount_in_atomic"), 6)
 		}
+		var signature any
+		if ex := a.recordedExecution(c); ex != nil {
+			if s, ok := ex.StrOK("tx_signature"); ok {
+				signature = s
+			}
+		}
 		items = append(items, O(
 			F("id", c.Str("id")), F("type", c.Str("side")), F("symbol", c.Str("symbol")),
 			F("amountUsd", amountUsd), F("status", c.Str("status")), F("mode", c.Str("mode")),
-			F("txSignature", nil), F("createdAt", c.Str("created_at")),
+			F("txSignature", signature), F("createdAt", c.Str("created_at")),
 		))
 	}
 	writeJSON(w, 200, O(F("items", items)))
@@ -1131,18 +1156,30 @@ func (a *App) handleChat(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 	}
-	if wallet == nil {
+	if wallet == nil && a.execMode() != execModeReal {
 		writeJSON(w, 200, O(F("reply", "Creá tu paper wallet primero y cargale USDC paper."), F("mode", "paper")))
 		return nil
 	}
 	if err := a.checkQuoteBudget(); err != nil {
 		return err
 	}
-	quote, warning, err := a.CreateQuote(ctx.userID, wallet.Str("id"), intent.Symbol, intent.AmountUSD, intent.Kind)
+	call := quoteCall{
+		userID:        ctx.userID,
+		walletAddress: JSStrValue(nz(bodyField(body, "walletAddress"))),
+		network:       JSStrValue(nz(bodyField(body, "network"))),
+	}
+	walletID, taker, err := call.taker(a)
 	if err != nil {
 		return err
 	}
-	conf, err := a.createConfirmation(ctx.userID, wallet.Str("id"), quote.Str("id"), text, intent.Symbol, intent.Kind, nil, requestID)
+	quote, warning, err := a.CreateQuote(QuoteRequest{
+		UserID: ctx.userID, WalletID: walletID, Symbol: intent.Symbol,
+		AmountUSD: intent.AmountUSD, Side: intent.Kind, Taker: taker, Mode: a.execMode(),
+	})
+	if err != nil {
+		return err
+	}
+	conf, err := a.createConfirmation(ctx.userID, walletID, quote.Str("id"), text, intent.Symbol, intent.Kind, nil, requestID)
 	if err != nil {
 		return err
 	}
@@ -1166,8 +1203,12 @@ func (a *App) handleChat(w http.ResponseWriter, r *http.Request) error {
 		F("minOut", FmtAtomic(quote.Str("min_out_atomic"), outDec)),
 		F("slippageBps", float64(quote.Int("slippage_bps"))),
 		F("priceImpactPct", quote.Num("price_impact_pct")),
-		F("expiresAt", quote.Str("expires_at")), F("mode", "paper"),
+		F("expiresAt", quote.Str("expires_at")), F("mode", a.execMode()),
+		F("gas", quoteGas(quote).JSON()),
 	)
+	if a.execMode() == execModeReal {
+		card = append(card, F("walletAddress", taker))
+	}
 	if decision := a.planDecision(conf); decision != nil {
 		card = append(card, F("planCheck", decision), F("quoteIn", FmtAtomic(quote.Str("amount_in_atomic"), ByMint(quote.Str("input_mint")).Decimals)))
 	}
@@ -1298,6 +1339,14 @@ func (a *App) handleConfirm(w http.ResponseWriter, r *http.Request) error {
 	}
 	AppendAudit(a.db, strPtr(c.Str("id")), &ctx.userID, "confirmed", O(F("decidedBy", ctx.userID)))
 	a.hub.Confirmation(ctx.userID, a.db.GetRow("SELECT * FROM confirmations WHERE id=?", c.Str("id")))
+	if a.execMode() == execModeReal {
+		signing, err := a.prepareSigning(a.db.GetRow("SELECT * FROM confirmations WHERE id=?", c.Str("id")))
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, signing)
+		return nil
+	}
 	done, err := a.ExecuteConfirmation(c.Str("id"))
 	if err != nil {
 		return err
@@ -1341,6 +1390,76 @@ func (a *App) handleConfirm(w http.ResponseWriter, r *http.Request) error {
 	}
 	resp = append(resp, F("message", message))
 	writeJSON(w, 200, resp)
+	return nil
+}
+
+// handleSubmit accepts the transaction the user signed in Phantom, sends it and
+// reconciles the delivered amount. The signature is the idempotency key: a
+// repeat submission of the same confirmation reconciles, never re-sends.
+func (a *App) handleSubmit(w http.ResponseWriter, r *http.Request) error {
+	ctx := &reqCtx{}
+	if err := a.auth(r, ctx); err != nil {
+		return err
+	}
+	body, ok := a.bodyFor(w, r)
+	if !ok {
+		return errAlreadyWritten
+	}
+	if err := csrfCheck(r, ctx); err != nil {
+		return err
+	}
+	unlock := a.lockPaperTrades()
+	defer unlock()
+	c, err := a.ownedConfirmation(ctx, r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	if a.execMode() != execModeReal {
+		return makeErr("EXECUTION_DISABLED", "La ejecución real está apagada en este entorno: la compra se simula.", 409)
+	}
+	if ex := a.recordedExecution(c); ex != nil {
+		writeJSON(w, 200, a.executedPayload(c, ex))
+		return nil
+	}
+	signed := JSStrValue(nz(bodyField(body, "signedTransaction")))
+	if signed == "" {
+		return makeErr("VALIDATION", "Falta la transacción firmada (signedTransaction, base64)", 422)
+	}
+	payload, err := a.submitSigned(c, signed)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, payload)
+	return nil
+}
+
+// handleBindConnectedWallet records the wallet the user connected, which is the
+// only wallet a real quote can settle to.
+func (a *App) handleBindConnectedWallet(w http.ResponseWriter, r *http.Request) error {
+	ctx := &reqCtx{}
+	if err := a.auth(r, ctx); err != nil {
+		return err
+	}
+	body, ok := a.bodyFor(w, r)
+	if !ok {
+		return errAlreadyWritten
+	}
+	if err := csrfCheck(r, ctx); err != nil {
+		return err
+	}
+	address := JSStrValue(nz(bodyField(body, "address")))
+	network := JSStrValue(nz(bodyField(body, "network")))
+	row, err := a.bindConnectedWallet(ctx.userID, address, network)
+	if err != nil {
+		return err
+	}
+	AppendAudit(a.db, nil, &ctx.userID, "wallet_connected", O(
+		F("walletAddress", row.Str("solana_address")), F("network", a.chain().network())))
+	writeJSON(w, 200, O(
+		F("id", row.Str("id")), F("walletAddress", row.Str("solana_address")),
+		F("provider", row.Str("provider")), F("mode", a.execMode()),
+		F("network", a.chain().network()), F("usdcMint", a.chain().usdcMint()),
+	))
 	return nil
 }
 
@@ -1401,6 +1520,23 @@ func (a *App) handleGetConfirmation(w http.ResponseWriter, r *http.Request) erro
 			proposedVia = parsed
 		}
 	}
+	var txSignature, gasPayload, receiptPayload any
+	if ex := a.recordedExecution(c); ex != nil {
+		if s, ok := ex.StrOK("tx_signature"); ok {
+			txSignature = s
+			receiptPayload = O(
+				F("signature", s),
+				F("slot", ex.Num("slot")),
+				F("feeLamports", ex.Num("fee_lamports")),
+				F("actualOutAtomic", nullableStr(ex, "actual_out_atomic")),
+				F("minOutAtomic", c.Str("min_out_atomic")),
+				F("explorerUrl", a.chain().explorerTxURL(s)),
+			)
+		}
+	}
+	if q := a.db.GetRow("SELECT * FROM quotes WHERE id=?", c.Str("quote_id")); q != nil {
+		gasPayload = quoteGas(q).JSON()
+	}
 	payload := O(
 		F("id", c.Str("id")), F("status", c.Str("status")), F("mode", c.Str("mode")),
 		F("symbol", c.Str("symbol")), F("side", c.Str("side")),
@@ -1410,9 +1546,14 @@ func (a *App) handleGetConfirmation(w http.ResponseWriter, r *http.Request) erro
 		F("slippageBps", float64(c.Int("slippage_bps"))),
 		F("priceImpactPct", c.Num("price_impact_pct")),
 		F("expiresAt", nullableStr(c, "expires_at")),
-		F("txSignature", nil),
+		F("txSignature", txSignature),
 		F("proposedVia", proposedVia),
+		F("gas", gasPayload),
+		F("walletAddress", a.confirmationWalletAddress(c)),
 	)
+	if receiptPayload != nil {
+		payload = append(payload, F("receipt", receiptPayload))
+	}
 	if decision := a.planDecision(c); decision != nil {
 		inToken, outToken := ByMint(c.Str("input_mint")), ByMint(c.Str("output_mint"))
 		if inToken != nil && outToken != nil {
