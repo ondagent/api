@@ -43,6 +43,9 @@ jobs:
           else
             test "$?" -eq 1
           fi
+      - name: Rehearse the Azure deploy script with stubs (promotion and rollback)
+        working-directory: .
+        run: bash deploy/test_azure_cd.sh
       - name: Render the kind overlay
         working-directory: .
         run: kubectl kustomize deploy/k8s/overlays/kind > /dev/null
