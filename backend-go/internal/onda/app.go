@@ -141,6 +141,7 @@ func (a *App) startSweepers() {
 		func() {
 			defer func() { _ = recover() }()
 			a.reconcileExecuting(0)
+			a.reconcileTransfers(0)
 		}()
 	})
 	stop2 := every(300000, func() {
@@ -263,6 +264,15 @@ func (a *App) Handler() http.Handler {
 		register("POST /api/v1/wallets/connected/challenge", a.wrapErr(a.handleWalletChallenge))
 		register("DELETE /api/v1/wallets/{id}", a.wrapErr(a.handleUnbindWallet))
 		register("GET /api/v1/wallets/{id}/balances", a.wrapErr(a.handleWalletBalances))
+	}
+	if a.cfg.FeatureTransfers {
+		register("GET /api/v1/wallets/{id}/receive", a.wrapErr(a.handleReceive))
+		register("GET /api/v1/wallets/{id}/deposits", a.wrapErr(a.handleDeposits))
+		register("GET /api/v1/address-book", a.wrapErr(a.handleListAddressBook))
+		register("POST /api/v1/address-book", a.wrapErr(a.handleSaveAddress))
+		register("DELETE /api/v1/address-book/{id}", a.wrapErr(a.handleDeleteAddress))
+		register("POST /api/v1/transfers", a.wrapErr(a.handleCreateTransfer))
+		register("GET /api/v1/transfers/{id}", a.wrapErr(a.handleGetTransfer))
 	}
 	register("POST /api/v1/quotes", a.wrapErr(a.handleCreateQuoteRoute))
 	register("POST /api/v1/chat/message", a.wrapErr(a.handleChat))
@@ -1400,6 +1410,22 @@ func (a *App) handleConfirm(w http.ResponseWriter, r *http.Request) error {
 	}
 	AppendAudit(a.db, strPtr(c.Str("id")), &ctx.userID, "confirmed", O(F("decidedBy", ctx.userID)))
 	a.hub.Confirmation(ctx.userID, a.db.GetRow("SELECT * FROM confirmations WHERE id=?", c.Str("id")))
+	if c.Str("kind") == confirmationKindTransfer {
+		if a.execMode() == execModeReal {
+			signing, err := a.prepareTransferSigning(a.db.GetRow("SELECT * FROM confirmations WHERE id=?", c.Str("id")))
+			if err != nil {
+				return err
+			}
+			writeJSON(w, 200, signing)
+			return nil
+		}
+		out, err := a.executePaperTransfer(c)
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, out)
+		return nil
+	}
 	if a.execMode() == execModeReal {
 		signing, err := a.prepareSigning(a.db.GetRow("SELECT * FROM confirmations WHERE id=?", c.Str("id")))
 		if err != nil {
@@ -1477,6 +1503,14 @@ func (a *App) handleSubmit(w http.ResponseWriter, r *http.Request) error {
 	}
 	if a.execMode() != execModeReal {
 		return makeErr("EXECUTION_DISABLED", "La ejecución real está apagada en este entorno: la compra se simula.", 409)
+	}
+	if c.Str("kind") == confirmationKindTransfer {
+		out, err := a.submitTransferSigned(c, JSStrValue(nz(bodyField(body, "signedTransaction"))))
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, out)
+		return nil
 	}
 	if ex := a.recordedExecution(c); ex != nil {
 		writeJSON(w, 200, a.executedPayload(c, ex))

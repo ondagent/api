@@ -1,5 +1,5 @@
 {
-  "apiVersion": "0.16.0",
+  "apiVersion": "0.17.0",
   "mcpContractVersion": "1.0.0",
   "routes": [
     {
@@ -31,27 +31,24 @@
       "path": "/api/v1/address-book",
       "auth": "session",
       "flag": "FEATURE_TRANSFERS",
-      "stability": "unstable",
-      "implemented": false,
-      "stage": "E3"
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "POST",
       "path": "/api/v1/address-book",
       "auth": "session",
       "flag": "FEATURE_TRANSFERS",
-      "stability": "unstable",
-      "implemented": false,
-      "stage": "E3"
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "DELETE",
       "path": "/api/v1/address-book/{id}",
       "auth": "session",
       "flag": "FEATURE_TRANSFERS",
-      "stability": "unstable",
-      "implemented": false,
-      "stage": "E3"
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "GET",
@@ -475,18 +472,16 @@
       "path": "/api/v1/transfers",
       "auth": "session",
       "flag": "FEATURE_TRANSFERS",
-      "stability": "unstable",
-      "implemented": false,
-      "stage": "E3"
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "GET",
       "path": "/api/v1/transfers/{id}",
       "auth": "session",
       "flag": "FEATURE_TRANSFERS",
-      "stability": "unstable",
-      "implemented": false,
-      "stage": "E3"
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "GET",
@@ -565,18 +560,16 @@
       "path": "/api/v1/wallets/{id}/deposits",
       "auth": "session",
       "flag": "FEATURE_TRANSFERS",
-      "stability": "unstable",
-      "implemented": false,
-      "stage": "E3"
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "GET",
       "path": "/api/v1/wallets/{id}/receive",
       "auth": "session",
       "flag": "FEATURE_TRANSFERS",
-      "stability": "unstable",
-      "implemented": false,
-      "stage": "E3"
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "GET",

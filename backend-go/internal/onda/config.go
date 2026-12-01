@@ -93,6 +93,7 @@ type Config struct {
 	MCPOAuthRegisterHour  int
 	MCPOAuthAccessTTLSec  int64
 	PublicBaseURL         string
+	DevnetFaucetURL       string
 	MCPContractVersion    string
 	SQLiteBusyTimeoutMs   int64
 	SQLiteBootBudgetMs    int64
@@ -201,6 +202,7 @@ func DefaultConfig() *Config {
 		MCPOAuthRegisterHour:  int(numEnv("MCP_OAUTH_REGISTER_PER_HOUR", 10)),
 		MCPOAuthAccessTTLSec:  int64(numEnv("MCP_OAUTH_ACCESS_TTL_SEC", 3600)),
 		PublicBaseURL:         strings.TrimSuffix(envOr("PUBLIC_BASE_URL", "http://localhost:5173"), "/"),
+		DevnetFaucetURL:       envOr("DEVNET_FAUCET_URL", ""),
 		MCPContractVersion:    "1.0.0",
 		SQLiteBusyTimeoutMs:   int64(numEnv("SQLITE_BUSY_TIMEOUT_MS", 5000)),
 		SQLiteBootBudgetMs:    int64(numEnv("SQLITE_BOOT_BUDGET_MS", 30000)),
