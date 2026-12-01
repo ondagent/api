@@ -1,0 +1,44 @@
+# Local rehearsal of the staging environment: same guards as Azure, no cloud, no
+# funds. `docker compose -f docker-compose.staging-devnet.yml up --build` then
+# http://localhost:8080/health must answer env=staging network=devnet.
+services:
+  api:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.go
+    environment:
+      ONDA_ENV: staging
+      EXECUTION_ENABLED: "false"
+      EXECUTION_NETWORK: devnet
+      EXECUTION_MODE: paper
+      AGENT_MODE: parser
+      MCP_ENABLED: "true"
+      SERVE_WEB: "true"
+      ONDA_DB_BACKEND: postgres
+      ONDA_DB_AUTO_MIGRATE: "true"
+      DATABASE_URL: postgres://onda:onda@pg:5432/onda_stg?sslmode=disable
+      ONDA_STAGING_DB_HOSTS: pg
+      SESSION_SECRET: ${STAGING_SESSION_SECRET:?set a 32+ byte value for local use, never commit it}
+      SOLANA_RPC_URL: https://api.devnet.solana.com
+      WALLET_DEVNET_RPC_URL: https://api.devnet.solana.com
+      USER_DAILY_LIMIT_USD: "15"
+    ports:
+      - "8080:8080"
+    depends_on:
+      pg:
+        condition: service_healthy
+  pg:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: onda
+      POSTGRES_PASSWORD: onda
+      POSTGRES_DB: onda_stg
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U onda -d onda_stg"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - stg-pg:/var/lib/postgresql/data
+volumes:
+  stg-pg: {}

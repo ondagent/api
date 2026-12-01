@@ -1,0 +1,71 @@
+name: Publish staging image (devnet)
+
+# Publishing does not deploy. Only run from the approved staging branch.
+on:
+  workflow_dispatch:
+    inputs:
+      api_sha:
+        description: Full API SHA at the tip of staging
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: onda-staging-deploy
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Verify staging isolation and publish image
+    if: github.repository == 'ondagent/api' && github.ref == 'refs/heads/staging'
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: staging
+    env:
+      REGISTRY: acrondastaging.azurecr.io
+      API_SHA: ${{ inputs.api_sha }}
+      AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Require the selected staging SHA
+        run: |
+          set -euo pipefail
+          [[ "$API_SHA" =~ ^[0-9a-f]{40}$ && "$API_SHA" == "$GITHUB_SHA" ]]
+          [[ "$(git rev-parse HEAD)" == "$API_SHA" ]]
+      - name: Build staging API image without Azure credentials
+        run: |
+          set -euo pipefail
+          docker build --platform linux/amd64 --target api -f deploy/Dockerfile.go -t "$REGISTRY/onda-api:stg-$API_SHA" .
+      - name: Azure login (OIDC, staging identity)
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.STAGING_AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Require proof of staging RBAC isolation
+        run: |
+          set -euo pipefail
+          [[ "$(az acr show -g rg-onda-staging -n acrondastaging --query loginServer -o tsv)" == "$REGISTRY" ]]
+          uri="https://management.azure.com/subscriptions/$AZURE_SUBSCRIPTION_ID/resourceGroups/rg-agent-trading-preview/providers/Microsoft.App/containerApps/onda?api-version=2024-03-01"
+          if err="$(az rest --method get --url "$uri" --output none 2>&1)"; then
+            echo "::error::the staging identity can read the production app; refusing"
+            exit 1
+          elif grep -qi 'AuthorizationFailed' <<< "$err"; then
+            echo "Staging registry read succeeded; production app read denied by Azure RBAC." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::error::production RBAC check was inconclusive; refusing to publish"
+            exit 1
+          fi
+      - name: Push the staging image
+        run: |
+          set -euo pipefail
+          az acr login --name "${REGISTRY%%.*}"
+          docker push "$REGISTRY/onda-api:stg-$API_SHA"
+          docker image inspect --format '{{index .RepoDigests 0}}' "$REGISTRY/onda-api:stg-$API_SHA" >> "$GITHUB_STEP_SUMMARY"

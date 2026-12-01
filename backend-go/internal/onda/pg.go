@@ -79,6 +79,9 @@ func openPgPool(dsn string, cfg *Config) (*DB, error) {
 	}
 	sqldb, err := sql.Open("pgx", dsn)
 	if err != nil {
+		if cfg.Env == envStaging {
+			return nil, errors.New("staging postgres config rejected")
+		}
 		return nil, err
 	}
 	maxOpen := cfg.PGMaxOpenConns
@@ -92,6 +95,9 @@ func openPgPool(dsn string, cfg *Config) (*DB, error) {
 	}
 	if err := sqldb.Ping(); err != nil {
 		_ = sqldb.Close()
+		if cfg.Env == envStaging {
+			return nil, errors.New("staging postgres unreachable")
+		}
 		return nil, fmt.Errorf("postgres unreachable: %w", err)
 	}
 	fmt.Printf("[db] postgres backend connected (max open conns %d)\n", maxOpen)
