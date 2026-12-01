@@ -1,6 +1,6 @@
 # 13 — Cuentas, sesiones y límite provisional (E1)
 
-Contrato C0 · estado **unstable** hasta que la etapa E1 cierre. Todo detrás de `FEATURE_ACCOUNT_V2` (`false` por default). Sin dinero real: la cuenta no mueve fondos, pero habilita transferencias, swaps y copy, así que comparte las reglas duras del bloque (`EXECUTION_ENABLED=false`, `EXECUTION_NETWORK=devnet`).
+Contrato C0 · **E1 servida en v0.15.0** (rutas `stable` en el contrato). Lo que cambia la superficie de la cuenta está detrás de `FEATURE_ACCOUNT_V2` (`false` por default); `/me/limits`, `/me/export` y `/server-info` están siempre disponibles. Sin dinero real: la cuenta no mueve fondos, pero habilita transferencias, swaps y copy, así que comparte las reglas duras del bloque (`EXECUTION_ENABLED=false`, `EXECUTION_NETWORK=devnet`).
 
 ## Objetivo
 
@@ -8,7 +8,7 @@ Cerrar el ciclo de vida de la cuenta —verificar email, recuperar contraseña, 
 
 ## Alcance
 
-- Tokens de un solo uso hasheados (email, reset, challenge de MFA) con TTL y reuso bloqueado.
+- Tokens de un solo uso hasheados (email y reset) con TTL y reuso bloqueado.
 - Handle único y perfil mínimo (base del social de la etapa E5).
 - Sesiones listables y revocables; logout de una o de todas.
 - Exportación de datos (JSON) y borrado de cuenta con anonimización.
@@ -18,7 +18,7 @@ Cerrar el ciclo de vida de la cuenta —verificar email, recuperar contraseña, 
 
 ## Fuera de alcance
 
-- Envío real de email (Infra, AGEN-7): usar una interfaz de entrega con un receptor sintético en pruebas. Nunca registrar tokens, secretos TOTP ni enlaces de recuperación en logs o devolverlos en el cuerpo de una solicitud de email.
+- Envío real de email (Infra, AGEN-7): el receptor sintético de prueba se inyecta con `Config.DeliverAccountEmail`. Sin receptor, el servidor no emite tokens de email. Nunca se registran tokens, enlaces ni semillas TOTP en logs.
 - KYC/AML, H11, custodia: siguen siendo decisiones de Dino antes de abrir al público.
 - Cambio de email (queda para una etapa posterior; el esquema lo permite).
 
@@ -95,15 +95,15 @@ Envelope: `{"error":{"code","message","details"?}}` (el existente).
 |---|---|---|---|---|
 | POST | `/api/v1/auth/verify-email` | public | FEATURE_ACCOUNT_V2 | `{token}` → 200 `{verified:true, handle?}`; token de un solo uso |
 | POST | `/api/v1/auth/resend-verification` | session | FEATURE_ACCOUNT_V2 | cooldown 60 s; siempre 202, exista o no pendiente |
-| POST | `/api/v1/auth/password/forgot` | public | FEATURE_ACCOUNT_V2 | `{email}` → **siempre 200** `{ok:true}`; sin enumeración ni timing |
+| POST | `/api/v1/auth/password/forgot` | public | FEATURE_ACCOUNT_V2 | `{email}` → `200 {ok:true}` uniforme para email existente o inexistente, salvo rate limit por IP |
 | POST | `/api/v1/auth/password/reset` | public | FEATURE_ACCOUNT_V2 | `{token, password}` → 200; revoca **todas** las sesiones |
-| POST | `/api/v1/auth/mfa/totp` | session | FEATURE_ACCOUNT_V2 | `{action:"enroll"|"activate"|"disable", code?, secret?}`; `enroll` devuelve `otpauthUrl` y secreto una sola vez |
+| POST | `/api/v1/auth/mfa/totp` | session | FEATURE_ACCOUNT_V2 | `{action:"enroll"|"activate", password?, code?}`; `enroll` exige la contraseña actual y devuelve `otpauthUrl` y secreto una sola vez |
 | DELETE | `/api/v1/auth/mfa/totp` | session | FEATURE_ACCOUNT_V2 | exige `x-mfa-code`; desactiva MFA y revoca las otras sesiones |
 | GET | `/api/v1/settings/sessions` | session | FEATURE_ACCOUNT_V2 | lista con `id, createdAt, expiresAt, ip?, userAgent?, current:bool` |
 | DELETE | `/api/v1/settings/sessions/{id}` | session | FEATURE_ACCOUNT_V2 | 404 si no es propia; 200 `{revoked:true}` |
 | PATCH | `/api/v1/me` | session | FEATURE_ACCOUNT_V2 | `{handle}` → 200; `HANDLE_TAKEN`/`HANDLE_INVALID` |
 | GET | `/api/v1/me/export` | session | — | JSON completo del usuario (cuenta, wallets, ledger, confirmaciones, social), `content-disposition: attachment` |
-| DELETE | `/api/v1/me` | session | FEATURE_ACCOUNT_V2 | `{password, confirm:"BORRAR"}`; anonimiza PII, conserva el audit log y el ledger contable, invalida sesiones y tokens |
+| DELETE | `/api/v1/me` | session | FEATURE_ACCOUNT_V2 | `{password, confirm:"BORRAR", mfaCode?}`; exige TOTP si está activo; anonimiza PII, conserva el audit log y el ledger contable, invalida sesiones y tokens |
 
 ## Modelo de datos (migración `0004_account.sql`)
 
@@ -116,12 +116,12 @@ Aditiva; cada sentencia es un `ALTER TABLE ... ADD COLUMN` o un `CREATE TABLE` n
 
 Equivalente SQLite en `initSchema` (mismas tablas/columnas; `ALTER` con guarda `tableCols`, y las tablas nuevas dentro del predicado de corte para que una base existente las cree en el primer boot).
 
-**Reversión** documentada en el mismo archivo como `.down.sql` (`DROP TABLE` de las tablas nuevas y `ALTER TABLE ... DROP COLUMN` de las columnas nuevas), probada en el Postgres local antes de pedir merge.
+**Reversión:** detener escritores, respaldar la base y ejecutar `0004_account.down.sql` en PostgreSQL con `ON_ERROR_STOP=1`; la transacción revierte objetos y el registro de migración a 0003. En SQLite, con los escritores detenidos y una copia verificada, ejecutar en una transacción `DROP INDEX users_handle_unique`, `DROP TABLE` de `auth_tokens`, `login_attempts` y `daily_limit_usage`, y `ALTER TABLE users DROP COLUMN` para cada una de las seis columnas E1 listadas arriba. La reversión elimina metadatos E1 y no deshace borrados de cuenta ni cambios de contraseña. No habilitar el binario anterior antes de verificar el esquema.
 
 ## Pruebas (familia `contract_test.go`)
 
 1. Registro → verificar → login → reset → logout, con tokens de un solo uso y reuso rechazado.
-2. `password/forgot` responde 202 idéntico para email existente e inexistente (comparación byte a byte del cuerpo y del status; sin diferencia de código).
+2. `password/forgot` responde 200 idéntico para email existente e inexistente (comparación byte a byte del cuerpo y del status; sin diferencia de código).
 3. Rate limit de login: N intentos fallidos por cuenta+IP → 429; los mismos intentos desde otra IP arrancan su propio cubo.
 4. Revocación de sesión: la sesión revocada deja de autenticar; revocar la sesión de otro usuario da 404.
 5. Borrado: la cuenta deja de loguear, el audit log se conserva, el handle queda liberado.
@@ -132,7 +132,7 @@ Equivalente SQLite en `initSchema` (mismas tablas/columnas; `ALTER` con guarda `
 
 | Riesgo | Mitigación |
 |---|---|
-| Enumeración de usuarios | 202 uniforme, `TOKEN_INVALID` uniforme, comparación constante de tiempos en el login (hash dummy cuando el email no existe) |
+| Enumeración de usuarios | 200 uniforme para recuperación, `TOKEN_INVALID` uniforme y verificación Argon2id también para cuentas inexistentes |
 | Takeover por reset | token hasheado de un solo uso, TTL 30 min, revoca todas las sesiones, sin autologin tras reset |
 | Spam de emails | cooldown por cuenta+IP y tope diario por email |
 | Migrar usuarios existentes | `email_verified_at NULL`; solo las features nuevas exigen verificación |

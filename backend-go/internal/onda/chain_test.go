@@ -156,7 +156,7 @@ func TestSeedLoginThroughHTTP(t *testing.T) {
 
 	// A user whose password_hash was produced by Node (npm argon2 inside
 	// make-seed) logs in through Go: this is the production-hash path.
-	if _, err := app.db.Exec("INSERT INTO users VALUES(?,?,?,?)", "u-node-hash", "node-hash@test.dev", fx.PasswordHash, NowIso()); err != nil {
+	if _, err := app.db.Exec("INSERT INTO users(id,email,password_hash,created_at) VALUES(?,?,?,?)", "u-node-hash", "node-hash@test.dev", fx.PasswordHash, NowIso()); err != nil {
 		t.Fatal(err)
 	}
 	status, body := doJSON(t, srv, "POST", "/api/v1/auth/login", fmt.Sprintf(`{"email":"node-hash@test.dev","password":%q}`, fx.PasswordPlain), nil)

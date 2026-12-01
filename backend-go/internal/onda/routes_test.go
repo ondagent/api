@@ -25,6 +25,22 @@ var NodeRoutes = []NodeRoute{
 	{"POST", "/api/v1/auth/login", true, false, false},
 	{"POST", "/api/v1/auth/logout", false, true, false},
 	{"GET", "/api/v1/me", false, true, false},
+	// E1 accounts and the provisional limit (spec 13). PATCH/DELETE /me and the
+	// auth/* routes only exist behind FEATURE_ACCOUNT_V2; the inventory runs
+	// with every flag on.
+	{"GET", "/api/v1/me/limits", false, true, false},
+	{"GET", "/api/v1/me/export", false, true, false},
+	{"GET", "/api/v1/server-info", true, false, false},
+	{"POST", "/api/v1/auth/verify-email", true, false, false},
+	{"POST", "/api/v1/auth/resend-verification", false, true, false},
+	{"POST", "/api/v1/auth/password/forgot", true, false, false},
+	{"POST", "/api/v1/auth/password/reset", true, false, false},
+	{"POST", "/api/v1/auth/mfa/totp", false, true, false},
+	{"DELETE", "/api/v1/auth/mfa/totp", false, true, false},
+	{"GET", "/api/v1/settings/sessions", false, true, false},
+	{"DELETE", "/api/v1/settings/sessions/:id", false, true, false},
+	{"PATCH", "/api/v1/me", false, true, false},
+	{"DELETE", "/api/v1/me", false, true, false},
 	{"GET", "/api/v1/settings/mcp-tokens", false, true, false},
 	{"POST", "/api/v1/settings/mcp-tokens", false, true, false},
 	{"DELETE", "/api/v1/settings/mcp-tokens/:id", false, true, false},
@@ -68,6 +84,7 @@ func TestNodeRouteInventory(t *testing.T) {
 		cfg.MCPEnabled = true
 		cfg.MCPOAuthEnabled = true
 		cfg.DemoModeEnabled = true
+		cfg.FeatureAccountV2 = true
 		cfg.PublicBaseURL = "http://onda.test"
 	})
 	if err != nil {
