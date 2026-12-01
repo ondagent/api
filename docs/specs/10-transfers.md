@@ -53,8 +53,8 @@ Que un usuario pueda recibir SOL/USDC en su wallet vinculada y enviar fondos a o
 El RPC público `api.devnet.solana.com` **no entrega airdrops**. En devnet el fondeo es manual y documentado:
 
 1. Tomar la dirección de `GET /api/v1/wallets/{id}/receive`.
-2. SOL para gas: pedir en <https://faucet.solana.com> (o `solana airdrop 2 <ADDRESS> --url devnet` con un CLI autenticado por `solana-keygen`, que es de la máquina de quien opera, nunca del servidor).
-3. USDC de prueba: acuñar desde el mint devnet a través del operador (script `tools/devnet-rehearsal` o la consola del mint). El destino es la dirección **pública** del usuario; el servidor no firma nada.
+2. SOL para gas: pedir en <https://faucet.solana.com>.
+3. USDC de prueba: solicitar al operador una transferencia desde una wallet devnet ya fondeada con el mint de prueba indicado en `/receive`. El destino es la dirección **pública** del usuario; el servidor no firma nada.
 4. Verificar con `GET /api/v1/wallets/{id}/deposits?since=<iso>` que el depósito aparece.
 
 ## Transferir
@@ -70,9 +70,9 @@ Respuesta: la confirmation del gate, con `kind:"transfer"` y los campos de siemp
 
 ```json
 { "id": "c_01", "kind": "transfer", "status": "pending_confirmation", "mode": "paper", "network": "devnet",
-  "walletId": "w_01", "to": "7xKX…sAsU", "toLabel": null, "mint": "USDC", "amountAtomic": "2500000", "amountUsd": 2.5,
+  "walletId": "w_01", "to": "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU", "toLabel": null, "mint": "USDC", "amountAtomic": "2500000", "amountUsd": 2.5,
   "fee": { "lamports": 5000, "sol": 0.000005, "payer": "9xQe…4ZsA" },
-  "destination": { "known": false, "coolingDown": true, "availableAt": "2026-12-02T15:00:00.000Z" },
+  "destination": { "known": false, "coolingDown": false, "availableAt": null },
   "limits": { "dailyUsd": 15, "usedTodayUsd": 2.5, "remainingTodayUsd": 12.5, "notice": "límite provisional de USD 15, revisar antes de abrir al público" },
   "expiresAt": "2026-12-01T15:45:00.000Z" }
 ```
@@ -101,7 +101,7 @@ Valoración en USD: USDC = 1.00 exacto (peg), SOL = precio Jupiter `price/v3` de
 
 ```json
 { "items": [{ "signature": "5j7s…", "mint": "USDC", "amountAtomic": "1000000", "amountUsd": 1,
-              "slot": 312345678, "blockTime": "2026-12-01T14:02:11.000Z", "explorerUrl": "https://explorer.solana.com/tx/5j7s…?cluster=devnet" }],
+              "slot": 312345678, "blockTime": "2026-12-01T14:02:11.000Z", "explorerUrl": "https://explorer.solana.com/tx/<signature>?cluster=devnet" }],
   "network": "devnet", "scannedUntil": "2026-12-01T15:40:00.000Z" }
 ```
 

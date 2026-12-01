@@ -3,7 +3,7 @@
     "status": 200,
     "body": {
       "nonce": "b7d4f0c2e19a4c55",
-      "message": "Onda devnet wallet binding\naddress: 9xQeWvG816bUx9EPa2r5yY8o1uYb2qVYV6cR7oQx4ZsA\nnonce: b7d4f0c2e19a4c55\norigin: https://onda.app\nissued: 2026-12-01T15:40:00.000Z\nexpires: 2026-12-01T15:45:00.000Z",
+      "message": "Onda devnet wallet binding\naddress: 9xQeWvG816bUx9EPa2r5yY8o1uYb2qVYV6cR7oQx4ZsA\nnonce: b7d4f0c2e19a4c55\norigin: https://onda.example\nissued: 2026-12-01T15:40:00.000Z\nexpires: 2026-12-01T15:45:00.000Z",
       "expiresAt": "2026-12-01T15:45:00.000Z"
     }
   },

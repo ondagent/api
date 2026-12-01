@@ -34,22 +34,6 @@
       }
     }
   },
-  "GET /api/v1/wallets/{id}/receive (mainnet)": {
-    "status": 200,
-    "body": {
-      "walletId": "w_01",
-      "address": "9xQe…",
-      "network": "mainnet",
-      "mints": [],
-      "memo": null,
-      "guide": {
-        "title": "Enviá solo SOL o USDC de la red mainnet",
-        "steps": [],
-        "warning": ""
-      },
-      "faucet": null
-    }
-  },
   "GET /api/v1/wallets/{id}/deposits": {
     "status": 200,
     "body": {

@@ -62,13 +62,13 @@ Cada operación del líder (paper) emite, para cada seguidor activo, una propues
 
 - La propuesta **reserva** cupo en el contador compartido (spec 13) por `min(amountUsd del líder escalado al capUsd del seguidor, capUsd)`.
 - Pasa a **consumido** cuando el seguidor la confirma y la operación queda `executed`.
-- Se **libera** si el seguidor la rechaza, si vence (`GATE_TTL_MS`), si el líder cancela o si la operación falla antes de enviar.
+- Se **libera** si el seguidor la rechaza, si vence (`GATE_TTL_MS`), si la suscripción se cancela o si el movimiento paper no llega a ejecutarse. Recibir depósitos y usar faucet no modifican el cupo.
 - Una propuesta **nunca** se ejecuta sola: sin `confirm` del seguidor, vence y libera.
 - Si el cupo no alcanza al momento de emitir, la propuesta no se crea y el seguidor recibe el evento `copy_proposal_skipped` con `reason:"limit"` (no bloquea al líder).
 
 ## Errores nuevos
 
-`PROFILE_NOT_FOUND` 404 · `NOT_FRIENDS` 404 (uniforme) · `BLOCKED` 404 · `FOLLOW_REQUIRES_PUBLIC` 409 · `COPY_CAP_EXCEEDED` 422 · `COPY_NOT_ACTIVE` 404 · `LIMIT_EXCEEDED` 422 (con `notice`).
+`PROFILE_NOT_FOUND` 404 (idéntico para inexistente, privado o bloqueado) · `FOLLOW_REQUIRES_PUBLIC` 409 · `COPY_CAP_EXCEEDED` 422 · `COPY_NOT_ACTIVE` 404 · `LIMIT_EXCEEDED` 422 (con `notice`).
 
 ## Modelo de datos (migración `0008_social.sql`)
 

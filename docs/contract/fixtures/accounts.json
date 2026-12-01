@@ -13,7 +13,7 @@
     }
   },
   "POST /api/v1/auth/password/forgot": {
-    "status": 202,
+    "status": 200,
     "body": {
       "ok": true
     }
@@ -73,7 +73,7 @@
     "status": 200,
     "body": {
       "action": "enroll",
-      "otpauthUrl": "otpauth://totp/Onda:dino?secret=JBSWY3DPEHPK3PXP&issuer=Onda",
+      "otpauthUrl": "otpauth://totp/Onda:example?secret=<TOTP_SEED>&issuer=Onda",
       "activated": false
     }
   }

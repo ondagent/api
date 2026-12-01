@@ -18,7 +18,7 @@ Cerrar el ciclo de vida de la cuenta —verificar email, recuperar contraseña, 
 
 ## Fuera de alcance
 
-- Envío real de email (Infra, AGEN-7): el backend escribe el token y expone `devDelivery:"log"` en staging; el proveedor se inyecta por config. Sin proveedor, el flujo es igual de correcto y el token queda solo en el log del servidor (redactado fuera de producción).
+- Envío real de email (Infra, AGEN-7): usar una interfaz de entrega con un receptor sintético en pruebas. Nunca registrar tokens, secretos TOTP ni enlaces de recuperación en logs o devolverlos en el cuerpo de una solicitud de email.
 - KYC/AML, H11, custodia: siguen siendo decisiones de Dino antes de abrir al público.
 - Cambio de email (queda para una etapa posterior; el esquema lo permite).
 
@@ -95,7 +95,7 @@ Envelope: `{"error":{"code","message","details"?}}` (el existente).
 |---|---|---|---|---|
 | POST | `/api/v1/auth/verify-email` | public | FEATURE_ACCOUNT_V2 | `{token}` → 200 `{verified:true, handle?}`; token de un solo uso |
 | POST | `/api/v1/auth/resend-verification` | session | FEATURE_ACCOUNT_V2 | cooldown 60 s; siempre 202, exista o no pendiente |
-| POST | `/api/v1/auth/password/forgot` | public | FEATURE_ACCOUNT_V2 | `{email}` → **siempre 202** `{ok:true}`; sin enumeración ni timing |
+| POST | `/api/v1/auth/password/forgot` | public | FEATURE_ACCOUNT_V2 | `{email}` → **siempre 200** `{ok:true}`; sin enumeración ni timing |
 | POST | `/api/v1/auth/password/reset` | public | FEATURE_ACCOUNT_V2 | `{token, password}` → 200; revoca **todas** las sesiones |
 | POST | `/api/v1/auth/mfa/totp` | session | FEATURE_ACCOUNT_V2 | `{action:"enroll"|"activate"|"disable", code?, secret?}`; `enroll` devuelve `otpauthUrl` y secreto una sola vez |
 | DELETE | `/api/v1/auth/mfa/totp` | session | FEATURE_ACCOUNT_V2 | exige `x-mfa-code`; desactiva MFA y revoca las otras sesiones |
