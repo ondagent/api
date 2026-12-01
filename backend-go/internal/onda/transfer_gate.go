@@ -187,7 +187,7 @@ func (a *App) handleCreateTransfer(w http.ResponseWriter, r *http.Request) error
 		return err
 	}
 	if _, err := a.db.Exec("INSERT INTO transfers(id,confirmation_id,user_id,wallet_id,client_transfer_id,mint,amount_atomic,amount_usd,to_address,to_known,transaction_b64,signature_intent,state,error_code,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,NULL,NULL,?,NULL,?)",
-		ID(), cID, ctx.userID, wallet.Str("id"), clientID, mint.Symbol, amount, usd, to, boolInt(known), transferStatePending, now); err != nil {
+		ID(), cID, ctx.userID, wallet.Str("id"), clientID, mint.Symbol, amount, usd, to, known, transferStatePending, now); err != nil {
 		a.settleLimit(cID, limitStateReleased)
 		return err
 	}
@@ -216,13 +216,6 @@ func (a *App) handleGetTransfer(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-func boolInt(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
-}
-
 func hoursLabel(d time.Duration) string {
 	return fmt.Sprintf("%.0f horas", d.Hours())
 }
@@ -247,7 +240,8 @@ func (a *App) transferConfirmationJSON(c *Row) JObj {
 		return O(F("id", c.Str("id")), F("status", c.Str("status")))
 	}
 	_, used := a.limitUsage(c.Str("user_id"))
-	known := t.Int("to_known") == 1
+	// SQLite stores the flag as an integer and PostgreSQL as a boolean.
+	known := t.Int("to_known") == 1 || t.Str("to_known") == "true"
 	var availableAt any
 	if !known && a.transferCooldownWindow() > 0 {
 		if created, ok := ParseISO(t.Str("created_at")); ok {
