@@ -150,6 +150,7 @@ func (a *App) startSweepers() {
 			a.CleanupExpiredDemo("")
 		}()
 	})
+	a.seedCatalog()
 	stopChallenges := every(300000, func() {
 		defer func() { _ = recover() }()
 		a.pruneWalletChallenges()
@@ -264,6 +265,10 @@ func (a *App) Handler() http.Handler {
 		register("POST /api/v1/wallets/connected/challenge", a.wrapErr(a.handleWalletChallenge))
 		register("DELETE /api/v1/wallets/{id}", a.wrapErr(a.handleUnbindWallet))
 		register("GET /api/v1/wallets/{id}/balances", a.wrapErr(a.handleWalletBalances))
+	}
+	if a.cfg.FeatureSwapsGeneric {
+		register("GET /api/v1/catalog", a.handleCatalog)
+		register("GET /api/v1/catalog/pairs", a.handleCatalogPairs)
 	}
 	if a.cfg.FeatureTransfers {
 		register("GET /api/v1/wallets/{id}/receive", a.wrapErr(a.handleReceive))
