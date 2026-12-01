@@ -50,6 +50,10 @@ func contractFlag(method, path string) string {
 		strings.HasPrefix(path, "/api/v1/settings/sessions"),
 		path == "/api/v1/me" && method != "GET":
 		return "FEATURE_ACCOUNT_V2"
+	case path == "/api/v1/transfers", strings.HasPrefix(path, "/api/v1/transfers/"),
+		strings.HasPrefix(path, "/api/v1/address-book"),
+		path == "/api/v1/wallets/{id}/receive", path == "/api/v1/wallets/{id}/deposits":
+		return "FEATURE_TRANSFERS"
 	case strings.HasPrefix(path, "/api/v1/wallets/"):
 		return "FEATURE_WALLET_EMBEDDED"
 	case strings.HasPrefix(path, "/mcp"):
@@ -77,14 +81,9 @@ var plannedRoutes = []contractRoute{
 	// E2 (wallet binding with proof of possession) is served: its routes moved
 	// into the router and POST /api/v1/wallets/connected now requires the proof,
 	// so the reshape is published as a breaking change of a stable route.
-	// E3 - receive and transfer (spec 10).
-	{Method: "POST", Path: "/api/v1/transfers", Auth: "session", Stability: "unstable", Stage: "E3", Flag: "FEATURE_TRANSFERS"},
-	{Method: "GET", Path: "/api/v1/transfers/{id}", Auth: "session", Stability: "unstable", Stage: "E3", Flag: "FEATURE_TRANSFERS"},
-	{Method: "GET", Path: "/api/v1/wallets/{id}/receive", Auth: "session", Stability: "unstable", Stage: "E3", Flag: "FEATURE_TRANSFERS"},
-	{Method: "GET", Path: "/api/v1/wallets/{id}/deposits", Auth: "session", Stability: "unstable", Stage: "E3", Flag: "FEATURE_TRANSFERS"},
-	{Method: "GET", Path: "/api/v1/address-book", Auth: "session", Stability: "unstable", Stage: "E3", Flag: "FEATURE_TRANSFERS"},
-	{Method: "POST", Path: "/api/v1/address-book", Auth: "session", Stability: "unstable", Stage: "E3", Flag: "FEATURE_TRANSFERS"},
-	{Method: "DELETE", Path: "/api/v1/address-book/{id}", Auth: "session", Stability: "unstable", Stage: "E3", Flag: "FEATURE_TRANSFERS"},
+	// E3 (receive, deposits, address book and the transfer gate) is served with
+	// FEATURE_TRANSFERS on: those routes moved from this table into the router
+	// and publish as stable below.
 	// E4 - generic swaps behind an audited transaction policy (spec 11).
 	{Method: "GET", Path: "/api/v1/catalog", Auth: "public", Stability: "unstable", Stage: "E4", Flag: "FEATURE_SWAPS_GENERIC"},
 	// E5 - paper social and copy proposals (spec 12).
@@ -115,6 +114,7 @@ func buildContract(t *testing.T) []byte {
 		cfg.PaperPlanEnabled = true
 		cfg.FeatureAccountV2 = true
 		cfg.FeatureWalletEmbedded = true
+		cfg.FeatureTransfers = true
 		cfg.PublicBaseURL = "http://onda.test"
 	})
 	if err != nil {

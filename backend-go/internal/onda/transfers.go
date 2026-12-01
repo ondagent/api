@@ -288,6 +288,34 @@ func (a *App) handleDeposits(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+// tokenAccountOf resolves the token account an owner holds for a mint. The
+// transfer builder needs the account addresses, and asking the cluster is safer
+// than deriving them off-curve by hand.
+func (a *App) tokenAccountOf(owner, mint string) (string, error) {
+	raw, err := a.up.RPC(a.cfg, "getTokenAccountsByOwner", []any{
+		owner,
+		O(F("mint", mint)),
+		O(F("encoding", "jsonParsed")),
+	}, 1)
+	if err != nil {
+		return "", err
+	}
+	result, ok := raw.(JObj)
+	if !ok {
+		return "", nil
+	}
+	value, _ := ObjGet(result, "value").([]any)
+	if len(value) == 0 {
+		return "", nil
+	}
+	account, ok := value[0].(JObj)
+	if !ok {
+		return "", nil
+	}
+	pubkey, _ := ObjGet(account, "pubkey").(string)
+	return pubkey, nil
+}
+
 // addressSignatures asks the cluster for the newest signatures of an address.
 func (a *App) addressSignatures(address string, limit int) ([]string, error) {
 	raw, err := a.up.RPC(a.cfg, "getSignaturesForAddress", []any{address, O(F("limit", limit))}, 1)

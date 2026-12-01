@@ -1,6 +1,10 @@
 # 10 — Recibir y transferir (E3)
 
-Contrato C0 · estado **unstable** hasta que E3 cierre. Detrás de `FEATURE_TRANSFERS` (`false` por default). Solo devnet/paper: `EXECUTION_ENABLED=false` y `EXECUTION_NETWORK=devnet` forzado por config. Onda **nunca** guarda claves ni seeds.
+Contrato C0 · estado **stable** desde v0.17.0. Detrás de `FEATURE_TRANSFERS` (`false` por default). Solo devnet/paper: `EXECUTION_ENABLED=false` y `EXECUTION_NETWORK=devnet` forzado por config. Onda **nunca** guarda claves ni seeds.
+
+## Estado en v0.17.0
+
+Servido con el flag prendido: `GET /wallets/{id}/receive`, `GET /wallets/{id}/deposits`, la libreta de direcciones completa, `POST /transfers` y `GET /transfers/{id}`. La transferencia entra por el gate existente como `kind:"transfer"`; con `EXECUTION_ENABLED=false` el modo vivo es paper, donde la confirmación queda registrada y el monto cuenta contra el tope diario sin mover nada on-chain. El camino firmado (armar la transferencia SOL o SPL, guardarla verbatim, verificar los bytes firmados, persistir la firma antes de enviar y reconciliar en vez de reenviar) está implementado y se ejercita sólo con `EXECUTION_ENABLED` encendido contra devnet.
 
 ## Objetivo
 

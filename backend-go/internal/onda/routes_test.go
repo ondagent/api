@@ -57,6 +57,13 @@ var NodeRoutes = []NodeRoute{
 	{"DELETE", "/api/v1/wallets/:id", false, true, false},
 	{"GET", "/api/v1/wallets/:id/balances", false, true, false},
 	{"GET", "/api/v1/connected-wallet/balances", false, true, false},
+	{"GET", "/api/v1/wallets/{id}/receive", false, true, false},
+	{"GET", "/api/v1/wallets/{id}/deposits", false, true, false},
+	{"GET", "/api/v1/address-book", false, true, false},
+	{"POST", "/api/v1/address-book", false, true, false},
+	{"DELETE", "/api/v1/address-book/{id}", false, true, false},
+	{"POST", "/api/v1/transfers", false, true, false},
+	{"GET", "/api/v1/transfers/{id}", false, true, false},
 	{"POST", "/api/v1/quotes", false, true, false},
 	{"POST", "/api/v1/chat/message", false, true, false},
 	{"POST", "/api/v1/confirmations/:id/present", false, true, false},
@@ -90,6 +97,7 @@ func TestNodeRouteInventory(t *testing.T) {
 		cfg.DemoModeEnabled = true
 		cfg.FeatureAccountV2 = true
 		cfg.FeatureWalletEmbedded = true
+		cfg.FeatureTransfers = true
 		cfg.PublicBaseURL = "http://onda.test"
 	})
 	if err != nil {

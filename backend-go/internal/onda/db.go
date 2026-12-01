@@ -331,10 +331,23 @@ func (db *DB) initSchema() error {
 		// (migration 0006 on PostgreSQL).
 		`CREATE TABLE IF NOT EXISTS address_book(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,address TEXT NOT NULL,label TEXT NOT NULL,network TEXT NOT NULL,created_at TEXT NOT NULL,last_used_at TEXT,UNIQUE(user_id,address,network))`,
 		`CREATE TABLE IF NOT EXISTS deposit_events(id TEXT PRIMARY KEY,wallet_id TEXT NOT NULL,signature TEXT NOT NULL,mint TEXT NOT NULL,amount_atomic TEXT NOT NULL,slot INTEGER,block_time TEXT,seen_at TEXT NOT NULL,UNIQUE(wallet_id,signature,mint))`,
+		// E3 transferring: one confirmation kind (swap or transfer) and the
+		// transfer row that carries its idempotency key and signature.
+		// confirmations.kind is added by the migration below when it is missing.
+		`CREATE TABLE IF NOT EXISTS transfers(id TEXT PRIMARY KEY,confirmation_id TEXT UNIQUE NOT NULL,user_id TEXT NOT NULL,wallet_id TEXT NOT NULL,client_transfer_id TEXT NOT NULL,mint TEXT NOT NULL,amount_atomic TEXT NOT NULL,amount_usd REAL NOT NULL,to_address TEXT NOT NULL,to_known INTEGER NOT NULL,transaction_b64 TEXT,signature_intent TEXT,state TEXT NOT NULL,error_code TEXT,created_at TEXT NOT NULL,UNIQUE(user_id,client_transfer_id))`,
+		`CREATE INDEX IF NOT EXISTS transfers_user ON transfers(user_id,created_at)`,
+		`CREATE INDEX IF NOT EXISTS transfers_destination ON transfers(user_id,to_address,state)`,
 	}
 	for _, s := range stmts {
 		if _, err := db.Exec(s); err != nil {
 			return err
+		}
+	}
+	if cols, err := db.tableCols("confirmations"); err == nil {
+		if _, ok := cols["kind"]; !ok {
+			if _, err := db.Exec("ALTER TABLE confirmations ADD COLUMN kind TEXT NOT NULL DEFAULT 'swap'"); err != nil {
+				return err
+			}
 		}
 	}
 	if !hasProposedVia {
