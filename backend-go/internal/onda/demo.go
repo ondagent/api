@@ -43,7 +43,7 @@ func (a *App) CreateDemoUser() (*DemoUser, error) {
 	now := NowIso()
 	expires := isoMs(NowMs() + int64(a.cfg.DemoTTLHours*3600000))
 	email := "demo-" + hexSecret(6) + "@" + DemoEmailDomain
-	_, err := a.db.Exec("INSERT INTO users VALUES(?,?,?,?)", userID, email, "!demo-no-password", now)
+	_, err := a.db.Exec("INSERT INTO users(id,email,password_hash,created_at) VALUES(?,?,?,?)", userID, email, "!demo-no-password", now)
 	if err != nil {
 		return nil, err
 	}

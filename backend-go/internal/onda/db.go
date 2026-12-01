@@ -296,7 +296,7 @@ func (db *DB) initSchema() error {
 	if cols, err := db.tableCols("quotes"); err == nil {
 		_, hasGasColumns = cols["gas_total_lamports"]
 	}
-	if allPresent && hasProposedVia && hasGasColumns {
+	if allPresent && hasProposedVia && hasGasColumns && hasAccountSchema(db) {
 		return nil
 	}
 	stmts := []string{
@@ -318,6 +318,12 @@ func (db *DB) initSchema() error {
 		`CREATE TABLE IF NOT EXISTS oauth_codes(code_hash TEXT PRIMARY KEY,client_id TEXT NOT NULL,user_id TEXT NOT NULL,redirect_uri TEXT NOT NULL,code_challenge TEXT NOT NULL,scopes TEXT NOT NULL,resource TEXT NOT NULL,expires_at TEXT NOT NULL,used_at TEXT,grant_id TEXT)`,
 		`CREATE TABLE IF NOT EXISTS oauth_tokens(token_hash TEXT PRIMARY KEY,grant_id TEXT NOT NULL,kind TEXT NOT NULL,expires_at TEXT NOT NULL,used_at TEXT)`,
 		`CREATE TABLE IF NOT EXISTS demo_users(user_id TEXT PRIMARY KEY,expires_at TEXT NOT NULL,created_at TEXT NOT NULL)`,
+		// E1 accounts (migration 0004 on PostgreSQL, mirrored here).
+		`CREATE TABLE IF NOT EXISTS auth_tokens(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,kind TEXT NOT NULL,token_hash TEXT UNIQUE NOT NULL,expires_at TEXT NOT NULL,used_at TEXT,created_at TEXT NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS login_attempts(id TEXT PRIMARY KEY,user_key TEXT NOT NULL,ip TEXT NOT NULL,attempted_at TEXT NOT NULL,ok INTEGER NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS daily_limit_usage(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,kind TEXT NOT NULL,amount_usd REAL NOT NULL,state TEXT NOT NULL,ref_id TEXT NOT NULL,day_utc TEXT NOT NULL,created_at TEXT NOT NULL,UNIQUE(user_id,ref_id))`,
+		`CREATE INDEX IF NOT EXISTS login_attempts_lookup ON login_attempts(user_key,attempted_at)`,
+		`CREATE INDEX IF NOT EXISTS daily_limit_usage_user_day ON daily_limit_usage(user_id,day_utc)`,
 	}
 	for _, s := range stmts {
 		if _, err := db.Exec(s); err != nil {
@@ -331,6 +337,24 @@ func (db *DB) initSchema() error {
 			if err != nil {
 				return err
 			}
+		}
+	}
+	if cols, err := db.tableCols("users"); err == nil {
+		for _, col := range [][2]string{
+			{"email_verified_at", "TEXT"}, {"handle", "TEXT"}, {"handle_normalized", "TEXT"},
+			{"mfa_secret", "TEXT"}, {"mfa_activated_at", "TEXT"}, {"deleted_at", "TEXT"},
+		} {
+			if _, ok := cols[col[0]]; ok {
+				continue
+			}
+			if _, err := db.Exec("ALTER TABLE users ADD COLUMN " + col[0] + " " + col[1]); err != nil {
+				return err
+			}
+		}
+		// The unique index needs handle_normalized, so it is created after the
+		// columns exist (a fresh file and an upgraded one take the same path).
+		if _, err := db.Exec("CREATE UNIQUE INDEX IF NOT EXISTS users_handle_unique ON users(handle_normalized) WHERE deleted_at IS NULL"); err != nil {
+			return err
 		}
 	}
 	if !hasGasColumns {
@@ -585,3 +609,24 @@ func verifyAuditChainRows(rows []*Row) bool {
 
 var _ = errors.Is
 var _ = hex.EncodeToString
+
+// hasAccountSchema reports whether the E1 objects exist, so an existing SQLite
+// file created before this release still runs the statement block that adds
+// them instead of skipping it.
+func hasAccountSchema(db *DB) bool {
+	for _, t := range []string{"auth_tokens", "login_attempts", "daily_limit_usage"} {
+		if db.GetRow("SELECT name FROM sqlite_master WHERE type='table' AND name=?", t) == nil {
+			return false
+		}
+	}
+	cols, err := db.tableCols("users")
+	if err != nil {
+		return false
+	}
+	for _, c := range []string{"email_verified_at", "handle_normalized", "mfa_secret", "deleted_at"} {
+		if _, ok := cols[c]; !ok {
+			return false
+		}
+	}
+	return true
+}

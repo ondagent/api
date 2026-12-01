@@ -41,8 +41,15 @@ type contractDoc struct {
 	MCPTools           []contractTool  `json:"mcpTools"`
 }
 
-func contractFlag(path string) string {
+func contractFlag(method, path string) string {
 	switch {
+	case strings.HasPrefix(path, "/api/v1/auth/verify-email"),
+		strings.HasPrefix(path, "/api/v1/auth/resend-verification"),
+		strings.HasPrefix(path, "/api/v1/auth/password/"),
+		strings.HasPrefix(path, "/api/v1/auth/mfa/"),
+		strings.HasPrefix(path, "/api/v1/settings/sessions"),
+		path == "/api/v1/me" && method != "GET":
+		return "FEATURE_ACCOUNT_V2"
 	case strings.HasPrefix(path, "/mcp"):
 		return "MCP_ENABLED"
 	case strings.HasPrefix(path, "/oauth"), strings.HasPrefix(path, "/.well-known"):
@@ -63,20 +70,8 @@ func contractFlag(path string) string {
 // list until it ships. See docs/specs/10-transfers.md, 11-swap-policy.md,
 // 12-social.md, 13-accounts.md.
 var plannedRoutes = []contractRoute{
-	// E1 - accounts and the shared provisional limit (spec 13).
-	{Method: "GET", Path: "/api/v1/server-info", Auth: "public", Stability: "unstable", Stage: "E1"},
-	{Method: "GET", Path: "/api/v1/me/limits", Auth: "session", Stability: "unstable", Stage: "E1"},
-	{Method: "GET", Path: "/api/v1/me/export", Auth: "session", Stability: "unstable", Stage: "E1"},
-	{Method: "POST", Path: "/api/v1/auth/verify-email", Auth: "public", Stability: "unstable", Stage: "E1", Flag: "FEATURE_ACCOUNT_V2"},
-	{Method: "POST", Path: "/api/v1/auth/resend-verification", Auth: "session", Stability: "unstable", Stage: "E1", Flag: "FEATURE_ACCOUNT_V2"},
-	{Method: "POST", Path: "/api/v1/auth/password/forgot", Auth: "public", Stability: "unstable", Stage: "E1", Flag: "FEATURE_ACCOUNT_V2"},
-	{Method: "POST", Path: "/api/v1/auth/password/reset", Auth: "public", Stability: "unstable", Stage: "E1", Flag: "FEATURE_ACCOUNT_V2"},
-	{Method: "POST", Path: "/api/v1/auth/mfa/totp", Auth: "session", Stability: "unstable", Stage: "E1", Flag: "FEATURE_ACCOUNT_V2"},
-	{Method: "DELETE", Path: "/api/v1/auth/mfa/totp", Auth: "session", Stability: "unstable", Stage: "E1", Flag: "FEATURE_ACCOUNT_V2"},
-	{Method: "GET", Path: "/api/v1/settings/sessions", Auth: "session", Stability: "unstable", Stage: "E1", Flag: "FEATURE_ACCOUNT_V2"},
-	{Method: "DELETE", Path: "/api/v1/settings/sessions/{id}", Auth: "session", Stability: "unstable", Stage: "E1", Flag: "FEATURE_ACCOUNT_V2"},
-	{Method: "PATCH", Path: "/api/v1/me", Auth: "session", Stability: "unstable", Stage: "E1", Flag: "FEATURE_ACCOUNT_V2"},
-	{Method: "DELETE", Path: "/api/v1/me", Auth: "session", Stability: "unstable", Stage: "E1", Flag: "FEATURE_ACCOUNT_V2"},
+	// E1 (accounts and the provisional limit) is served: its routes moved from
+	// this table into the router, so they publish as stable below.
 	// E2 - non-custodial wallet binding with proof of possession (spec 13).
 	// POST /api/v1/wallets/connected is already served (declarative bind); E2
 	// reshapes it to require a proof of possession in place, so it is a planned
@@ -120,6 +115,7 @@ func buildContract(t *testing.T) []byte {
 		cfg.MCPOAuthEnabled = true
 		cfg.DemoModeEnabled = true
 		cfg.PaperPlanEnabled = true
+		cfg.FeatureAccountV2 = true
 		cfg.PublicBaseURL = "http://onda.test"
 	})
 	if err != nil {
@@ -155,7 +151,7 @@ func buildContract(t *testing.T) []byte {
 			auth = "session"
 		}
 		doc.Routes = append(doc.Routes, contractRoute{
-			Method: method, Path: path, Auth: auth, Flag: contractFlag(path),
+			Method: method, Path: path, Auth: auth, Flag: contractFlag(method, path),
 			Stability: "stable", Implemented: true,
 		})
 	}

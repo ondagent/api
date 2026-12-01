@@ -1,5 +1,5 @@
 {
-  "apiVersion": "0.14.0",
+  "apiVersion": "0.15.0",
   "mcpContractVersion": "1.0.0",
   "routes": [
     {
@@ -86,36 +86,32 @@
       "path": "/api/v1/auth/mfa/totp",
       "auth": "session",
       "flag": "FEATURE_ACCOUNT_V2",
-      "stability": "unstable",
-      "implemented": false,
-      "stage": "E1"
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "POST",
       "path": "/api/v1/auth/mfa/totp",
       "auth": "session",
       "flag": "FEATURE_ACCOUNT_V2",
-      "stability": "unstable",
-      "implemented": false,
-      "stage": "E1"
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "POST",
       "path": "/api/v1/auth/password/forgot",
       "auth": "public",
       "flag": "FEATURE_ACCOUNT_V2",
-      "stability": "unstable",
-      "implemented": false,
-      "stage": "E1"
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "POST",
       "path": "/api/v1/auth/password/reset",
       "auth": "public",
       "flag": "FEATURE_ACCOUNT_V2",
-      "stability": "unstable",
-      "implemented": false,
-      "stage": "E1"
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "POST",
@@ -129,18 +125,16 @@
       "path": "/api/v1/auth/resend-verification",
       "auth": "session",
       "flag": "FEATURE_ACCOUNT_V2",
-      "stability": "unstable",
-      "implemented": false,
-      "stage": "E1"
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "POST",
       "path": "/api/v1/auth/verify-email",
       "auth": "public",
       "flag": "FEATURE_ACCOUNT_V2",
-      "stability": "unstable",
-      "implemented": false,
-      "stage": "E1"
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "GET",
@@ -301,9 +295,8 @@
       "path": "/api/v1/me",
       "auth": "session",
       "flag": "FEATURE_ACCOUNT_V2",
-      "stability": "unstable",
-      "implemented": false,
-      "stage": "E1"
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "GET",
@@ -317,25 +310,22 @@
       "path": "/api/v1/me",
       "auth": "session",
       "flag": "FEATURE_ACCOUNT_V2",
-      "stability": "unstable",
-      "implemented": false,
-      "stage": "E1"
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "GET",
       "path": "/api/v1/me/export",
       "auth": "session",
-      "stability": "unstable",
-      "implemented": false,
-      "stage": "E1"
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "GET",
       "path": "/api/v1/me/limits",
       "auth": "session",
-      "stability": "unstable",
-      "implemented": false,
-      "stage": "E1"
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "PATCH",
@@ -412,9 +402,8 @@
       "method": "GET",
       "path": "/api/v1/server-info",
       "auth": "public",
-      "stability": "unstable",
-      "implemented": false,
-      "stage": "E1"
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "DELETE",
@@ -463,18 +452,16 @@
       "path": "/api/v1/settings/sessions",
       "auth": "session",
       "flag": "FEATURE_ACCOUNT_V2",
-      "stability": "unstable",
-      "implemented": false,
-      "stage": "E1"
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "DELETE",
       "path": "/api/v1/settings/sessions/{id}",
       "auth": "session",
       "flag": "FEATURE_ACCOUNT_V2",
-      "stability": "unstable",
-      "implemented": false,
-      "stage": "E1"
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "GET",

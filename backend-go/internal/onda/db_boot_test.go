@@ -252,7 +252,7 @@ func TestOpenDbBusyBudgetExpires(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.Exec("INSERT INTO users VALUES('x','x@x','h','t')"); err != nil {
+	if _, err := tx.Exec("INSERT INTO users(id,email,password_hash,created_at) VALUES('x','x@x','h','t')"); err != nil {
 		t.Fatal(err)
 	}
 	// A second open with a tiny busy_timeout and budget must fail fast with the

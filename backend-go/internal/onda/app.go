@@ -220,6 +220,21 @@ func (a *App) Handler() http.Handler {
 	register("POST /api/v1/auth/login", a.handleLogin)
 	register("POST /api/v1/auth/logout", a.wrapErr(a.handleLogout))
 	register("GET /api/v1/me", a.wrapErr(a.handleMe))
+	register("GET /api/v1/me/limits", a.wrapErr(a.handleMeLimits))
+	register("GET /api/v1/me/export", a.wrapErr(a.handleExportMe))
+	register("GET /api/v1/server-info", a.handleServerInfo)
+	if a.cfg.FeatureAccountV2 {
+		register("POST /api/v1/auth/verify-email", a.wrapErr(a.handleVerifyEmail))
+		register("POST /api/v1/auth/resend-verification", a.wrapErr(a.handleResendVerification))
+		register("POST /api/v1/auth/password/forgot", a.wrapErr(a.handlePasswordForgot))
+		register("POST /api/v1/auth/password/reset", a.wrapErr(a.handlePasswordReset))
+		register("POST /api/v1/auth/mfa/totp", a.wrapErr(a.handleMFATotp))
+		register("DELETE /api/v1/auth/mfa/totp", a.wrapErr(a.handleMFADisable))
+		register("GET /api/v1/settings/sessions", a.wrapErr(a.handleListSessions))
+		register("DELETE /api/v1/settings/sessions/{id}", a.wrapErr(a.handleRevokeSession))
+		register("PATCH /api/v1/me", a.wrapErr(a.handlePatchMe))
+		register("DELETE /api/v1/me", a.wrapErr(a.handleDeleteMe))
+	}
 	if a.paperPlanEnabled() {
 		register("GET "+planBase, a.wrapErr(a.handlePaperPlan))
 		register("POST "+planBase, a.wrapErr(a.handlePaperPlan))
@@ -285,7 +300,7 @@ func (a *App) auth(r *http.Request, ctx *reqCtx) error {
 	if exp, ok := ParseISO(s.Str("expires_at")); ok && exp.UnixMilli() < NowMs() {
 		return makeErr("UNAUTHORIZED", "Sesión vencida", 401)
 	}
-	u := a.db.GetRow("SELECT id,email FROM users WHERE id=?", s.Str("user_id"))
+	u := a.db.GetRow("SELECT id,email FROM users WHERE id=? AND deleted_at IS NULL", s.Str("user_id"))
 	if u == nil {
 		return makeErr("UNAUTHORIZED", "Usuario no encontrado", 401)
 	}
@@ -500,9 +515,12 @@ func (a *App) handleRegister(w http.ResponseWriter, r *http.Request) {
 	}
 	uid := ID()
 	emailStr := strings.ToLower(JSStrValue(email))
-	if _, err := a.db.Exec("INSERT INTO users VALUES(?,?,?,?)", uid, emailStr, hash, NowIso()); err != nil {
+	if _, err := a.db.Exec("INSERT INTO users(id,email,password_hash,created_at) VALUES(?,?,?,?)", uid, emailStr, hash, NowIso()); err != nil {
 		writeAPIError(w, makeErr("EMAIL_TAKEN", "Ese email ya está registrado", 409))
 		return
+	}
+	if a.cfg.FeatureAccountV2 {
+		a.deliverAccountEmail(r.Context(), uid, emailStr, tokenKindEmailVerify)
 	}
 	writeJSON(w, 201, O(F("id", uid), F("email", emailStr)))
 }
@@ -512,21 +530,45 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	email := strings.ToLower(JSStrValue(nz(bodyField(body, "email"))))
-	u := a.db.GetRow("SELECT * FROM users WHERE email=?", email)
-	verified := false
-	if u != nil && !IsDemoEmail(u.Str("email")) {
-		verified = VerifyPassword(u.Str("password_hash"), JSStrValue(nz(bodyField(body, "password"))))
+	email := emailKey(JSStrValue(nz(bodyField(body, "email"))))
+	ip := a.clientIP(r)
+	attempt, err := a.startLoginAttempt(r.Context(), email, ip)
+	if err != nil {
+		writeAPIError(w, err)
+		return
 	}
+	u := a.db.GetRow("SELECT * FROM users WHERE email=? AND deleted_at IS NULL", email)
+	hash := dummyLoginHash()
+	if u != nil && !IsDemoEmail(u.Str("email")) {
+		hash = u.Str("password_hash")
+	}
+	verified := VerifyPassword(hash, JSStrValue(nz(bodyField(body, "password"))))
 	if u == nil || IsDemoEmail(u.Str("email")) || !verified {
 		writeAPIError(w, makeErr("INVALID_CREDENTIALS", "Credenciales inválidas", 401))
 		return
+	}
+	if u.Str("mfa_activated_at") != "" {
+		code := JSStrValue(nz(bodyField(body, "mfaCode")))
+		if code == "" {
+			// No session, no cookie: the client has to prove the second factor.
+			writeAPIError(w, makeErr("MFA_REQUIRED", "Esta cuenta pide el código de dos pasos", 401))
+			return
+		}
+		secret := u.Str("mfa_secret")
+		if !verifyTOTP(secret, code) {
+			writeAPIError(w, makeErr("MFA_INVALID", "El código no es válido", 401))
+			return
+		}
 	}
 	sid := hexSecret(32)
 	csrfToken := hexSecret(32)
 	const maxAge = 8 * 3600
 	expires := isoMs(NowMs() + maxAge*1000)
-	_, _ = a.db.Exec("INSERT INTO sessions VALUES(?,?,?,?,?)", sid, u.Str("id"), csrfToken, expires, NowIso())
+	if err := a.createLoginSession(r, u, sid, csrfToken, expires); err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	a.db.Run("DELETE FROM login_attempts WHERE id=?", attempt)
 	a.writeSessionCookie(w, sid, fmt.Sprintf("Max-Age=%d", maxAge))
 	payload := O(F("id", u.Str("id")), F("email", u.Str("email")), F("csrfToken", csrfToken))
 	if a.paperPlanEnabled() {
@@ -580,6 +622,12 @@ func (a *App) handleMe(w http.ResponseWriter, r *http.Request) error {
 	)
 	if a.paperPlanEnabled() && !ctx.hasDemo {
 		payload = append(payload, F("paperPlanVersion", 1))
+	}
+	if a.cfg.FeatureAccountV2 {
+		if u := a.db.GetRow("SELECT handle,email_verified_at,mfa_activated_at FROM users WHERE id=?", ctx.userID); u != nil {
+			payload = append(payload, F("handle", nullableStr(u, "handle")),
+				F("emailVerified", u.Str("email_verified_at") != ""), F("mfaEnabled", u.Str("mfa_activated_at") != ""))
+		}
 	}
 	writeJSON(w, 200, payload)
 	return nil
