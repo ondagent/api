@@ -149,7 +149,11 @@ func (a *App) startSweepers() {
 			a.CleanupExpiredDemo("")
 		}()
 	})
-	a.stopSweepers = []func(){stop1, stop2, stopReconcile}
+	stopChallenges := every(300000, func() {
+		defer func() { _ = recover() }()
+		a.pruneWalletChallenges()
+	})
+	a.stopSweepers = []func(){stop1, stop2, stopReconcile, stopChallenges}
 	if stop3 != nil {
 		a.stopSweepers = append(a.stopSweepers, stop3)
 	}
@@ -255,6 +259,11 @@ func (a *App) Handler() http.Handler {
 	register("GET /api/v1/connected-wallet/balances", a.wrapErr(a.handleConnectedBalances))
 	register("POST /api/v1/wallets/{id}/deposit", a.wrapErr(a.handleDeposit))
 	register("POST /api/v1/wallets/connected", a.wrapErr(a.handleBindConnectedWallet))
+	if a.cfg.FeatureWalletEmbedded {
+		register("POST /api/v1/wallets/connected/challenge", a.wrapErr(a.handleWalletChallenge))
+		register("DELETE /api/v1/wallets/{id}", a.wrapErr(a.handleUnbindWallet))
+		register("GET /api/v1/wallets/{id}/balances", a.wrapErr(a.handleWalletBalances))
+	}
 	register("POST /api/v1/quotes", a.wrapErr(a.handleCreateQuoteRoute))
 	register("POST /api/v1/chat/message", a.wrapErr(a.handleChat))
 	register("POST /api/v1/confirmations/{id}/present", a.wrapErr(a.handlePresent))
@@ -1494,6 +1503,18 @@ func (a *App) handleBindConnectedWallet(w http.ResponseWriter, r *http.Request) 
 	}
 	if err := csrfCheck(r, ctx); err != nil {
 		return err
+	}
+	if a.cfg.FeatureWalletEmbedded {
+		// E2 replaces the declarative bind: same route, proof required.
+		row, err := a.bindVerifiedWallet(r, ctx.userID, body)
+		if err != nil {
+			return err
+		}
+		AppendAudit(a.db, nil, &ctx.userID, "wallet_connected", O(
+			F("walletAddress", row.Str("solana_address")), F("provider", row.Str("provider")),
+			F("network", a.chain().network()), F("proof", "signature")))
+		writeJSON(w, 200, boundWalletJSON(a, row))
+		return nil
 	}
 	address := JSStrValue(nz(bodyField(body, "address")))
 	network := JSStrValue(nz(bodyField(body, "network")))

@@ -1,0 +1,217 @@
+package onda
+
+import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"fmt"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+// E2 wallet binding: a one-time nonce inside a message that pins address,
+// network, public origin and expiry, verified against the address's own key.
+// The key pair here is synthesized for the test; no real wallet is involved.
+
+type walletKey struct {
+	address string
+	priv    ed25519.PrivateKey
+}
+
+func newWalletKey(t *testing.T) walletKey {
+	t.Helper()
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return walletKey{address: base58Encode(pub), priv: priv}
+}
+
+func (k walletKey) sign(message string) string {
+	return base58Encode(ed25519.Sign(k.priv, []byte(message)))
+}
+
+func e2App(t *testing.T) (*App, *httptest.Server, *authedUser) {
+	t.Helper()
+	app, srv, err := ServeTest(t, func(cfg *Config) {
+		cfg.FeatureWalletEmbedded = true
+		cfg.PublicBaseURL = "https://onda.test"
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+	t.Cleanup(srv.Close)
+	return app, srv, mkUser(t, srv, "e2@test.dev")
+}
+
+// challenge fetches a binding challenge for a key on the exact configured
+// origin and returns the nonce and the message to sign.
+func challenge(t *testing.T, srv *httptest.Server, user *authedUser, key walletKey, origin string) (string, string) {
+	t.Helper()
+	headers := user.headers()
+	if origin != "" {
+		headers["origin"] = origin
+	}
+	st, body := doJSON(t, srv, "POST", "/api/v1/wallets/connected/challenge",
+		fmt.Sprintf("{\"address\":%q,\"network\":\"devnet\"}", key.address), headers)
+	if st != 200 {
+		t.Fatalf("challenge: %d %s", st, body)
+	}
+	parsed := mustParse(t, body)
+	return strField(parsed, "nonce"), strField(parsed, "message")
+}
+
+func TestWalletChallengePinsTheOrigin(t *testing.T) {
+	_, srv, user := e2App(t)
+	key := newWalletKey(t)
+	st, body := doJSON(t, srv, "POST", "/api/v1/wallets/connected/challenge",
+		fmt.Sprintf("{\"address\":%q,\"network\":\"devnet\"}", key.address),
+		map[string]string{"cookie": SESSION_COOKIE + "=" + user.session, "x-csrf-token": user.csrf, "origin": "https://otro.test"})
+	if st != 403 || errCode(body) != "ORIGIN_MISMATCH" {
+		t.Fatalf("foreign origin: %d %s", st, body)
+	}
+	nonce, message := challenge(t, srv, user, key, "https://onda.test")
+	if nonce == "" || message == "" {
+		t.Fatal("challenge without nonce or message")
+	}
+	for _, want := range []string{key.address, "network: devnet", "origin: https://onda.test", "nonce: " + nonce} {
+		if !strings.Contains(message, want) {
+			t.Fatalf("message is missing %q: %s", want, message)
+		}
+	}
+}
+
+func TestWalletBindRequiresTheExactSignature(t *testing.T) {
+	app, srv, user := e2App(t)
+	key := newWalletKey(t)
+	other := newWalletKey(t)
+
+	nonce, message := challenge(t, srv, user, key, "")
+	// Another key signs this message: the address is not the signer.
+	st, body := doJSON(t, srv, "POST", "/api/v1/wallets/connected",
+		fmt.Sprintf("{\"address\":%q,\"network\":\"devnet\",\"nonce\":%q,\"signature\":%q}", key.address, nonce, other.sign(message)),
+		user.headers())
+	if st != 422 || errCode(body) != "PROOF_INVALID" {
+		t.Fatalf("foreign signature: %d %s", st, body)
+	}
+	// A declared address with no signature is exactly what E2 removed.
+	st, body = doJSON(t, srv, "POST", "/api/v1/wallets/connected",
+		fmt.Sprintf("{\"address\":%q,\"network\":\"devnet\"}", key.address), user.headers())
+	if st != 422 && st != 409 {
+		t.Fatalf("declarative bind accepted: %d %s", st, body)
+	}
+	// The honest proof binds and records only the public address and provider.
+	st, body = doJSON(t, srv, "POST", "/api/v1/wallets/connected",
+		fmt.Sprintf("{\"address\":%q,\"network\":\"devnet\",\"nonce\":%q,\"signature\":%q,\"provider\":\"privy\"}", key.address, nonce, key.sign(message)),
+		user.headers())
+	if st != 200 {
+		t.Fatalf("bind: %d %s", st, body)
+	}
+	bound := mustParse(t, body)
+	if strField(bound, "walletAddress") != key.address || strField(bound, "provider") != "privy" || strField(bound, "custody") != "non-custodial" {
+		t.Fatalf("bound payload: %s", body)
+	}
+	row := app.db.GetRow("SELECT * FROM wallets WHERE user_id=? AND solana_address=?", user.id, key.address)
+	if row == nil || row.Str("bound_at") == "" {
+		t.Fatal("wallet not recorded with bound_at")
+	}
+	// The nonce is spent: replaying it fails even with a valid signature.
+	st, body = doJSON(t, srv, "POST", "/api/v1/wallets/connected",
+		fmt.Sprintf("{\"address\":%q,\"network\":\"devnet\",\"nonce\":%q,\"signature\":%q}", key.address, nonce, key.sign(message)),
+		user.headers())
+	if st != 422 || errCode(body) != "PROOF_INVALID" {
+		t.Fatalf("replay: %d %s", st, body)
+	}
+}
+
+func TestWalletBindRefusesExpiredAndForeignChallenges(t *testing.T) {
+	app, srv, user := e2App(t)
+	key := newWalletKey(t)
+	nonce, message := challenge(t, srv, user, key, "")
+	app.db.Run("UPDATE wallet_challenges SET expires_at=? WHERE nonce_hash=?", isoMs(NowMs()-1000), sha256Hex(nonce))
+	st, body := doJSON(t, srv, "POST", "/api/v1/wallets/connected",
+		fmt.Sprintf("{\"address\":%q,\"network\":\"devnet\",\"nonce\":%q,\"signature\":%q}", key.address, nonce, key.sign(message)),
+		user.headers())
+	if st != 422 || errCode(body) != "PROOF_EXPIRED" {
+		t.Fatalf("expired challenge: %d %s", st, body)
+	}
+	// A challenge issued to one account cannot bind on another.
+	other := mkUser(t, srv, "e2-other@test.dev")
+	nonce2, message2 := challenge(t, srv, user, key, "")
+	st, body = doJSON(t, srv, "POST", "/api/v1/wallets/connected",
+		fmt.Sprintf("{\"address\":%q,\"network\":\"devnet\",\"nonce\":%q,\"signature\":%q}", key.address, nonce2, key.sign(message2)),
+		other.headers())
+	if st != 422 || errCode(body) != "PROOF_INVALID" {
+		t.Fatalf("foreign challenge: %d %s", st, body)
+	}
+}
+
+func TestUnbindAndWalletBalancesOwnership(t *testing.T) {
+	app, srv, user := e2App(t)
+	other := mkUser(t, srv, "e2-balances@test.dev")
+	key := newWalletKey(t)
+	nonce, message := challenge(t, srv, user, key, "")
+	st, body := doJSON(t, srv, "POST", "/api/v1/wallets/connected",
+		fmt.Sprintf("{\"address\":%q,\"network\":\"devnet\",\"nonce\":%q,\"signature\":%q}", key.address, nonce, key.sign(message)),
+		user.headers())
+	if st != 200 {
+		t.Fatalf("bind: %d %s", st, body)
+	}
+	walletID := strField(mustParse(t, body), "id")
+
+	// Another account cannot read or unbind this wallet.
+	if st, body := doJSON(t, srv, "GET", "/api/v1/wallets/"+walletID+"/balances", "", other.headers()); st != 404 {
+		t.Fatalf("foreign balances: %d %s", st, body)
+	}
+	if st, body := doJSON(t, srv, "DELETE", "/api/v1/wallets/"+walletID, "", other.headers()); st != 404 {
+		t.Fatalf("foreign unbind: %d %s", st, body)
+	}
+	// The owner can read it; the fixture RPC may answer or be unavailable, but
+	// never "not found".
+	if st, body := doJSON(t, srv, "GET", "/api/v1/wallets/"+walletID+"/balances", "", user.headers()); st == 404 {
+		t.Fatalf("own balances: %d %s", st, body)
+	}
+	st, body = doJSON(t, srv, "DELETE", "/api/v1/wallets/"+walletID, "", user.headers())
+	if st != 200 {
+		t.Fatalf("unbind: %d %s", st, body)
+	}
+	// A second unbind is a 404 and the row survives as the audit trail.
+	if st, _ := doJSON(t, srv, "DELETE", "/api/v1/wallets/"+walletID, "", user.headers()); st != 404 {
+		t.Fatalf("second unbind: %d", st)
+	}
+	row := app.db.GetRow("SELECT * FROM wallets WHERE id=?", walletID)
+	if row == nil || row.Str("unbound_at") == "" || row.Str("solana_address") != key.address {
+		t.Fatal("unbind must keep the address and only mark the binding inactive")
+	}
+	// Once unbound, the owner can no longer read that address through the API.
+	if st, body := doJSON(t, srv, "GET", "/api/v1/wallets/"+walletID+"/balances", "", user.headers()); st != 404 {
+		t.Fatalf("balances after unbind: %d %s", st, body)
+	}
+}
+
+// Challenges are single-use and short-lived, so the sweep must not keep them:
+// the row is a five-minute authorization, not a record.
+func TestWalletChallengesArePrunedAfterUseOrExpiry(t *testing.T) {
+	app, srv, user := e2App(t)
+	key := newWalletKey(t)
+	nonce, message := challenge(t, srv, user, key, "")
+	if st, body := doJSON(t, srv, "POST", "/api/v1/wallets/connected",
+		fmt.Sprintf("{\"address\":%q,\"network\":\"devnet\",\"nonce\":%q,\"signature\":%q}", key.address, nonce, key.sign(message)),
+		user.headers()); st != 200 {
+		t.Fatalf("bind: %d %s", st, body)
+	}
+	// A second challenge that nobody signs expires on its own.
+	challenge(t, srv, user, key, "")
+	app.db.Run("UPDATE wallet_challenges SET expires_at=? WHERE used_at IS NULL", isoMs(NowMs()-1000))
+	app.pruneWalletChallenges()
+	if n := app.db.GetRow("SELECT COUNT(*) AS n FROM wallet_challenges").Int("n"); n != 0 {
+		t.Fatalf("challenges should be pruned, %d left", n)
+	}
+	// A live challenge survives the sweep.
+	challenge(t, srv, user, key, "")
+	app.pruneWalletChallenges()
+	if n := app.db.GetRow("SELECT COUNT(*) AS n FROM wallet_challenges").Int("n"); n != 1 {
+		t.Fatalf("open challenge must survive, %d left", n)
+	}
+}

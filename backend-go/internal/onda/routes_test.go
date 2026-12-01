@@ -52,6 +52,10 @@ var NodeRoutes = []NodeRoute{
 	{"GET", "/api/v1/wallets", false, true, false},
 	{"POST", "/api/v1/wallets/:id/deposit", false, true, false},
 	{"POST", "/api/v1/wallets/connected", false, true, false},
+	// E2 wallet binding with proof of possession (spec 13), behind FEATURE_WALLET_EMBEDDED.
+	{"POST", "/api/v1/wallets/connected/challenge", false, true, false},
+	{"DELETE", "/api/v1/wallets/:id", false, true, false},
+	{"GET", "/api/v1/wallets/:id/balances", false, true, false},
 	{"GET", "/api/v1/connected-wallet/balances", false, true, false},
 	{"POST", "/api/v1/quotes", false, true, false},
 	{"POST", "/api/v1/chat/message", false, true, false},
@@ -85,6 +89,7 @@ func TestNodeRouteInventory(t *testing.T) {
 		cfg.MCPOAuthEnabled = true
 		cfg.DemoModeEnabled = true
 		cfg.FeatureAccountV2 = true
+		cfg.FeatureWalletEmbedded = true
 		cfg.PublicBaseURL = "http://onda.test"
 	})
 	if err != nil {

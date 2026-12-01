@@ -324,6 +324,9 @@ func (db *DB) initSchema() error {
 		`CREATE TABLE IF NOT EXISTS daily_limit_usage(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,kind TEXT NOT NULL,amount_usd REAL NOT NULL,state TEXT NOT NULL,ref_id TEXT NOT NULL,day_utc TEXT NOT NULL,created_at TEXT NOT NULL,UNIQUE(user_id,ref_id))`,
 		`CREATE INDEX IF NOT EXISTS login_attempts_lookup ON login_attempts(user_key,attempted_at)`,
 		`CREATE INDEX IF NOT EXISTS daily_limit_usage_user_day ON daily_limit_usage(user_id,day_utc)`,
+		// E2 wallet binding with proof of possession (migration 0005 on PostgreSQL).
+		`CREATE TABLE IF NOT EXISTS wallet_challenges(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,address TEXT NOT NULL,network TEXT NOT NULL,nonce_hash TEXT UNIQUE NOT NULL,message TEXT NOT NULL,origin TEXT NOT NULL,expires_at TEXT NOT NULL,used_at TEXT,created_at TEXT NOT NULL)`,
+		`CREATE INDEX IF NOT EXISTS wallet_challenges_user ON wallet_challenges(user_id,created_at)`,
 	}
 	for _, s := range stmts {
 		if _, err := db.Exec(s); err != nil {
@@ -348,6 +351,20 @@ func (db *DB) initSchema() error {
 				continue
 			}
 			if _, err := db.Exec("ALTER TABLE users ADD COLUMN " + col[0] + " " + col[1]); err != nil {
+				return err
+			}
+		}
+		// The wallet binding columns and their partial index take the same path.
+		if wcols, err := db.tableCols("wallets"); err == nil {
+			for _, col := range [][2]string{{"bound_at", "TEXT"}, {"unbound_at", "TEXT"}} {
+				if _, ok := wcols[col[0]]; ok {
+					continue
+				}
+				if _, err := db.Exec("ALTER TABLE wallets ADD COLUMN " + col[0] + " " + col[1]); err != nil {
+					return err
+				}
+			}
+			if _, err := db.Exec("CREATE UNIQUE INDEX IF NOT EXISTS one_active_wallet_per_address ON wallets(user_id,solana_address) WHERE solana_address IS NOT NULL AND unbound_at IS NULL"); err != nil {
 				return err
 			}
 		}
@@ -622,6 +639,14 @@ func hasAccountSchema(db *DB) bool {
 	cols, err := db.tableCols("users")
 	if err != nil {
 		return false
+	}
+	if db.GetRow("SELECT name FROM sqlite_master WHERE type='table' AND name='wallet_challenges'") == nil {
+		return false
+	}
+	if wcols, err := db.tableCols("wallets"); err == nil {
+		if _, ok := wcols["unbound_at"]; !ok {
+			return false
+		}
 	}
 	for _, c := range []string{"email_verified_at", "handle_normalized", "mfa_secret", "deleted_at"} {
 		if _, ok := cols[c]; !ok {
