@@ -19,6 +19,11 @@ La demo prueba una sola tesis: un LLM puede operar una wallet de forma útil si 
 | [06-roadmap-risks.md](06-roadmap-risks.md) | Fases 0–3, riesgos y preguntas abiertas para el titular del proyecto |
 | [07-onda-mcp.md](07-onda-mcp.md) | Onda MCP (fase 1.2): BYOA — agentes externos (ChatGPT/Claude/Cursor) vía MCP remoto, firma siempre en Onda |
 | [08-paper-plan.md](08-paper-plan.md) | Plan paper versionado, control de concentración y conciliación mensual (DIN-50, ensayo Go) |
+| [09-signed-execution.md](09-signed-execution.md) | Compra con firma en la wallet del usuario (v0.14.0) |
+| [10-transfers.md](10-transfers.md) | Recibir y transferir: guía de depósito, faucet devnet, libreta, enfriamiento, idempotencia (E3, contrato C0) |
+| [11-swap-policy.md](11-swap-policy.md) | Catálogo versionado, venta y política de transacción auditada (E4, contrato C0) |
+| [12-social.md](12-social.md) | Social paper: perfiles, visibilidad privada por defecto, copy como propuestas (E5, contrato C0) |
+| [13-accounts.md](13-accounts.md) | Cuentas, sesiones, MFA y el límite provisional compartido (E1, contrato C0) |
 
 ## Alcance
 

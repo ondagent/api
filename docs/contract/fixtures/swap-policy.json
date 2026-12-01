@@ -1,0 +1,107 @@
+{
+  "GET /api/v1/catalog": {
+    "status": 200,
+    "body": {
+      "catalogVersion": "2026-12-01.1",
+      "network": "devnet",
+      "items": [
+        {
+          "mint": "So11111111111111111111111111111111111111112",
+          "symbol": "SOL",
+          "decimals": 9,
+          "tradable": true,
+          "sellable": true,
+          "source": "native"
+        },
+        {
+          "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+          "symbol": "USDC",
+          "decimals": 6,
+          "tradable": true,
+          "sellable": true,
+          "source": "spl"
+        }
+      ],
+      "pairs": [
+        {
+          "inMint": "USDC",
+          "outMint": "SOL",
+          "minUsd": 1,
+          "maxUsd": 15
+        }
+      ]
+    }
+  },
+  "GET /api/v1/confirmations/{id} (policy ok)": {
+    "status": 200,
+    "body": {
+      "id": "c_02",
+      "kind": "swap",
+      "status": "pending_confirmation",
+      "symbol": "SOL",
+      "side": "buy",
+      "amountUsd": 4,
+      "policy": {
+        "verdict": "ok",
+        "programs": [
+          "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4",
+          "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+          "ComputeBudget111111111111111111111111111111"
+        ],
+        "balanceDeltas": [
+          {
+            "account": "USDC ATA",
+            "mint": "USDC",
+            "deltaAtomic": "-4000000"
+          },
+          {
+            "account": "SOL ATA",
+            "mint": "SOL",
+            "deltaAtomic": "25000000"
+          }
+        ],
+        "reasons": [],
+        "simulatedAt": "2026-12-01T15:44:00.000Z"
+      },
+      "limits": {
+        "dailyUsd": 15,
+        "usedTodayUsd": 6.5,
+        "remainingTodayUsd": 8.5,
+        "notice": "límite provisional de USD 15, revisar antes de abrir al público"
+      }
+    }
+  },
+  "error TX_POLICY_VIOLATION": {
+    "status": 409,
+    "body": {
+      "error": {
+        "code": "TX_POLICY_VIOLATION",
+        "message": "La transacción hace algo que Onda no autoriza: no se envía nada.",
+        "details": {
+          "reasons": [
+            "program_not_allowed: 9xQ4w…",
+            "unexpected_balance_delta: 7xKX… -1500000"
+          ]
+        }
+      }
+    }
+  },
+  "error POLICY_UNAVAILABLE": {
+    "status": 503,
+    "body": {
+      "error": {
+        "code": "POLICY_UNAVAILABLE",
+        "message": "No se pudo simular la transacción: sin veredicto no se firma."
+      }
+    }
+  },
+  "error PRICE_UNAVAILABLE": {
+    "status": 503,
+    "body": {
+      "error": {
+        "code": "PRICE_UNAVAILABLE",
+        "message": "No hay precio de referencia para valuar el monto: no se puede aplicar el límite."
+      }
+    }
+  }
+}

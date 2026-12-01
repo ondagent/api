@@ -98,3 +98,59 @@ Administrar keypairs propios (guardar seeds en un KMS propio, firmar transaccion
 ## Preguntas abiertas
 
 - ¿El MCP de la demo corre en el host del operador (single-tenant dev host today) o en un host siempre encendido? Afecta disponibilidad de la demo. → [06-roadmap-risks.md](06-roadmap-risks.md), Q4. En ambos casos rigen las reglas del canal backend → MCP de este documento.
+
+## Anexo E2 — vinculación con prueba de posesión (v0.16.0)
+
+Hasta E1 la vinculación era **declarativa**: `POST /api/v1/wallets/connected` aceptaba `{address, network}` y escribía la fila. Cualquiera podía declarar la dirección de otro, ver sus saldos y (con ejecución encendida) armar compras para ella. E2 reemplaza ese camino en el mismo endpoint, detrás de `FEATURE_WALLET_EMBEDDED`: sin firma no hay vinculación.
+
+### Flujo
+
+```mermaid
+sequenceDiagram
+    participant U as Usuario
+    participant API as Onda API
+    U->>API: POST /wallets/connected/challenge {address, network}
+    API-->>U: {nonce, message, expiresAt, origin}
+    U->>U: firma message con la clave de address
+    U->>API: POST /wallets/connected {address, network, nonce, signature, provider}
+    API->>API: verifica ed25519 sobre el message guardado y consume el nonce
+    API-->>U: wallet vinculada (solo address + provider)
+```
+
+El mensaje es texto fijo y se guarda **verbatim** con el desafío; la verificación no lo reconstruye desde el pedido de vinculación:
+
+```
+Onda wallet binding
+address: <base58>
+network: <devnet|mainnet>
+nonce: <aleatorio de un solo uso>
+origin: <PUBLIC_BASE_URL exacta>
+issued: <ISO-8601>
+expires: <ISO-8601, 5 minutos>
+```
+
+### Reglas
+
+| Regla | Comportamiento |
+|---|---|
+| Origen exacto | el header `Origin` debe ser igual a `PUBLIC_BASE_URL`; otro origen → `ORIGIN_MISMATCH` 403. Sin `PUBLIC_BASE_URL` no se emiten desafíos (`ORIGIN_UNAVAILABLE` 503) |
+| Un solo uso | el nonce se consume en la **misma transacción** que crea la fila; un replay es `PROOF_INVALID` |
+| Vencimiento | 5 minutos → `PROOF_EXPIRED` |
+| Titularidad | el desafío pertenece a un usuario: otro usuario no lo puede canjear |
+| Firma | ed25519 de la clave cuya base58 es la dirección; otra clave → `PROOF_INVALID` |
+| Custodia | se guardan **solo** dirección pública y proveedor (`privy` o `phantom-connect`); ninguna clave, semilla ni secreto |
+| Desvincular | `DELETE /api/v1/wallets/{id}` marca `unbound_at` y **no** borra la fila: el rastro de qué dirección estuvo atada a qué cuenta se conserva |
+| Saldos | `GET /api/v1/wallets/{id}/balances` toma la dirección de la base, nunca de la query, y resuelve con el dueño y con `unbound_at IS NULL` en el `WHERE` (404 uniforme, también para una wallet ya desvinculada) |
+| Retención de desafíos | el barrido periódico borra los desafíos usados o vencidos; la fila es una autorización de cinco minutos, no un registro |
+
+Errores: `PROOF_REQUIRED` 409 (bind declarativo con el flag prendido), `PROOF_INVALID` 422, `PROOF_EXPIRED` 422, `ORIGIN_MISMATCH` 403, `ORIGIN_UNAVAILABLE` 503, `NETWORK_MISMATCH` 409, `RATE_LIMITED` 429 (10 desafíos por minuto por usuario).
+
+### Límites de confianza declarados
+
+- **El proveedor es atribución declarada, no un hecho probado.** El cliente manda `provider`, el servidor solo verifica que sea `privy` o `phantom-connect` y lo guarda tal cual: la firma prueba la clave, no cómo la sostiene el usuario. Ninguna decisión de seguridad puede ramificar sobre ese campo; si en una etapa futura hace falta confiar en él, habrá que derivarlo de evidencia del servidor.
+- **Una misma dirección puede quedar activa en varias cuentas.** El índice único parcial es por `(user_id, solana_address)`: cada vinculación exige una prueba de posesión real, y una persona puede tener varias cuentas. Con el límite provisional de USD 15 por usuario, esto permite multiplicar el techo registrando cuentas. Queda declarado y es aceptable mientras sea devnet/paper; al abrir al público hay que decidir si el límite se cuenta por dirección en lugar de por usuario.
+- **El header `Origin` es informativo.** Se rechaza si viene y no coincide, pero su ausencia no bloquea: la autoridad es el `origin` grabado dentro del mensaje firmado. No convertir esta validación en control de acceso.
+
+### Datos (migración `0005_wallet_binding.sql`)
+
+`wallets.bound_at`, `wallets.unbound_at`, índice único parcial `one_active_wallet_per_address` y `wallet_challenges(id, user_id, address, network, nonce_hash UNIQUE, message, origin, expires_at, used_at, created_at)`. Reversión transaccional en `0005_wallet_binding.down.sql`.

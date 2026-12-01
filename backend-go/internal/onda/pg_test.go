@@ -244,9 +244,9 @@ func writeSyntheticSource(t *testing.T) string {
 			t.Fatalf("synthetic %q: %v", q, err)
 		}
 	}
-	exec("INSERT INTO users VALUES(?,?,?,?)", "u1", "synthetic@test.dev", "$argon2id$v=19$m=65536,t=3,p=4$aaaa$bbbb", ts)
+	exec("INSERT INTO users(id,email,password_hash,created_at) VALUES(?,?,?,?)", "u1", "synthetic@test.dev", "$argon2id$v=19$m=65536,t=3,p=4$aaaa$bbbb", ts)
 	exec("INSERT INTO sessions VALUES(?,?,?,?,?)", "s1", "u1", "csrf-synthetic", "2099-01-01T00:00:00.000Z", ts)
-	exec("INSERT INTO wallets VALUES(?,?,?,?,?,?)", "w1", "u1", "paper-ledger", "paper", nil, ts)
+	exec("INSERT INTO wallets(id,user_id,provider,mode,solana_address,created_at) VALUES(?,?,?,?,?,?)", "w1", "u1", "paper-ledger", "paper", nil, ts)
 	exec("INSERT INTO quotes(id,user_id,wallet_id,input_mint,output_mint,amount_in_atomic,quoted_out_atomic,min_out_atomic,slippage_bps,price_impact_pct,request_id,transaction_b64,expires_at,consumed_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", "q1", "u1", "w1", "mint-in", "mint-out", "1000000", "98765432109876543210", "98000000000000000000", 50, 0.0001, nil, nil, "2099-01-01T00:00:00.000Z", nil, ts)
 	exec("INSERT INTO confirmations VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
 		"c1", "u1", "w1", "q1", "paper", "executed", "comprar 1 SOL", "Comprar SOL", "mint-in", "mint-out", "SOL", "buy",
@@ -524,10 +524,10 @@ func TestPostgresEnforcesOnePendingPerUser(t *testing.T) {
 	}
 	defer b.Close()
 	ts := NowIso()
-	if _, err := a.Exec("INSERT INTO users VALUES(?,?,?,?)", "u1", "pending@test.dev", "x", ts); err != nil {
+	if _, err := a.Exec("INSERT INTO users(id,email,password_hash,created_at) VALUES(?,?,?,?)", "u1", "pending@test.dev", "x", ts); err != nil {
 		t.Fatalf("insert user: %v", err)
 	}
-	if _, err := a.Exec("INSERT INTO wallets VALUES(?,?,?,?,?,?)", "w1", "u1", "paper-ledger", "paper", nil, ts); err != nil {
+	if _, err := a.Exec("INSERT INTO wallets(id,user_id,provider,mode,solana_address,created_at) VALUES(?,?,?,?,?,?)", "w1", "u1", "paper-ledger", "paper", nil, ts); err != nil {
 		t.Fatalf("insert wallet: %v", err)
 	}
 	insert := `INSERT INTO confirmations(id,user_id,wallet_id,quote_id,mode,status,raw_intent,input_mint,output_mint,symbol,
@@ -662,10 +662,10 @@ func TestPostgresExpirySweepIsClaimedOnce(t *testing.T) {
 	defer second.Close()
 
 	ts := NowIso()
-	if _, err := first.db.Exec("INSERT INTO users VALUES(?,?,?,?)", "u-exp", "expiry@test.dev", "x", ts); err != nil {
+	if _, err := first.db.Exec("INSERT INTO users(id,email,password_hash,created_at) VALUES(?,?,?,?)", "u-exp", "expiry@test.dev", "x", ts); err != nil {
 		t.Fatalf("insert user: %v", err)
 	}
-	if _, err := first.db.Exec("INSERT INTO wallets VALUES(?,?,?,?,?,?)", "w-exp", "u-exp", "paper-ledger", "paper", nil, ts); err != nil {
+	if _, err := first.db.Exec("INSERT INTO wallets(id,user_id,provider,mode,solana_address,created_at) VALUES(?,?,?,?,?,?)", "w-exp", "u-exp", "paper-ledger", "paper", nil, ts); err != nil {
 		t.Fatalf("insert wallet: %v", err)
 	}
 	past := isoMs(NowMs() - 60000)

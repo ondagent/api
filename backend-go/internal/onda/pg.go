@@ -26,7 +26,7 @@ import (
 // two replicas never race to alter the same schema.
 
 // ExpectedPostgresSchemaVersion is the migration the binary was built for.
-const ExpectedPostgresSchemaVersion = "0003_execution_invariants"
+const ExpectedPostgresSchemaVersion = "0005_wallet_binding"
 
 //go:embed migrations/postgres/*.sql
 var pgMigrationsFS embed.FS
@@ -40,6 +40,7 @@ var requiredPostgresTables = []string{
 	"paper_ledger", "one_pending_per_user", "audit_log", "mcp_tokens", "oauth_clients",
 	"oauth_grants", "oauth_codes", "oauth_tokens", "demo_users",
 	"paper_plan_revisions", "paper_plan_proposals", "paper_plan_requests", "paper_plan_offers",
+	"auth_tokens", "login_attempts", "daily_limit_usage", "wallet_challenges",
 }
 
 // OpenPg opens the shared PostgreSQL backend. It pings, optionally migrates,
@@ -182,7 +183,9 @@ func ApplyPostgresMigrations(db *DB) ([]string, error) {
 	}
 	names := make([]string, 0, len(entries))
 	for _, e := range entries {
-		if !e.IsDir() && strings.HasSuffix(e.Name(), ".sql") {
+		// A .down.sql file is the documented revert of its migration, not a
+		// migration: the runner must never apply it on the way up.
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".sql") && !strings.HasSuffix(e.Name(), ".down.sql") {
 			names = append(names, e.Name())
 		}
 	}

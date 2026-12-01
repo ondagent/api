@@ -35,6 +35,11 @@ func (a *App) execMode() string {
 // the execution network instead of stored, because it is a deployment-level
 // constant.
 func (a *App) bindConnectedWallet(userID, address, network string) (*Row, error) {
+	if a.cfg.FeatureWalletEmbedded {
+		// With the proof of possession on, a declarative bind is exactly what
+		// E2 removed: an address anyone can type.
+		return nil, makeErr("PROOF_REQUIRED", "Vinculá tu wallet con la prueba de posesión: el bind declarativo ya no se acepta", 409)
+	}
 	if !ValidCanonicalAddress(address) {
 		return nil, makeErr("VALIDATION", "Dirección de wallet inválida", 422)
 	}
@@ -49,7 +54,7 @@ func (a *App) bindConnectedWallet(userID, address, network string) (*Row, error)
 		return existing, nil
 	}
 	id := ID()
-	if _, err := a.db.Exec("INSERT INTO wallets VALUES(?,?,?,?,?,?)",
+	if _, err := a.db.Exec("INSERT INTO wallets(id,user_id,provider,mode,solana_address,created_at) VALUES(?,?,?,?,?,?)",
 		id, userID, walletProviderConnected, walletModeConnected, address, NowIso()); err != nil {
 		return nil, err
 	}
@@ -58,9 +63,9 @@ func (a *App) bindConnectedWallet(userID, address, network string) (*Row, error)
 
 func (a *App) connectedWalletRow(userID, address string) *Row {
 	if address == "" {
-		return a.db.GetRow("SELECT * FROM wallets WHERE user_id=? AND provider=? ORDER BY created_at ASC LIMIT 1", userID, walletProviderConnected)
+		return a.db.GetRow("SELECT * FROM wallets WHERE user_id=? AND provider=? AND unbound_at IS NULL ORDER BY created_at ASC LIMIT 1", userID, walletProviderConnected)
 	}
-	return a.db.GetRow("SELECT * FROM wallets WHERE user_id=? AND provider=? AND solana_address=?", userID, walletProviderConnected, address)
+	return a.db.GetRow("SELECT * FROM wallets WHERE user_id=? AND provider=? AND solana_address=? AND unbound_at IS NULL", userID, walletProviderConnected, address)
 }
 
 // resolveTaker picks the wallet a quote is built for. Paper mode keeps the

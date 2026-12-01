@@ -1,0 +1,19 @@
+{
+  "dailyUsd": 15,
+  "perOrderUsd": 15,
+  "usedTodayUsd": 3.5,
+  "usedByKind": {
+    "transfer": 2,
+    "swap": 1.5,
+    "copyProposal": 0
+  },
+  "remainingTodayUsd": 11.5,
+  "provisional": true,
+  "notice": "límite provisional de USD 15, revisar antes de abrir al público",
+  "window": {
+    "kind": "calendar_day_utc",
+    "startsAt": "2026-12-01T00:00:00.000Z",
+    "resetsAt": "2026-12-02T00:00:00.000Z"
+  },
+  "currency": "USD"
+}
