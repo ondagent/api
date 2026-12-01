@@ -141,6 +141,7 @@ func (a *App) startSweepers() {
 		func() {
 			defer func() { _ = recover() }()
 			a.reconcileExecuting(0)
+			a.reconcileTransfers(0)
 		}()
 	})
 	stop2 := every(300000, func() {

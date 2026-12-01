@@ -170,6 +170,11 @@ func (a *App) handleCreateTransfer(w http.ResponseWriter, r *http.Request) error
 		return err
 	}
 	a.supersedePending(ctx.userID, nil)
+	// A superseded pending confirmation must give its quota back, or a user who
+	// changed their mind is blocked for the rest of the day by a transfer that
+	// will never happen.
+	a.db.Run("UPDATE daily_limit_usage SET state=? WHERE state=? AND ref_id IN (SELECT id FROM confirmations WHERE user_id=? AND status=?)",
+		limitStateReleased, limitStateReserved, ctx.userID, "superseded")
 	var prev string
 	if last := a.db.GetRow("SELECT record_hash FROM confirmations ORDER BY rowid DESC LIMIT 1"); last != nil {
 		prev = last.Str("record_hash")
@@ -436,6 +441,32 @@ func (a *App) submitTransferSigned(c *Row, signedB64 string) (JObj, error) {
 		), nil
 	}
 	return a.finishTransfer(c, tx, signature)
+}
+
+// reconcileTransfers resolves the transfers whose send never reported a final
+// state. It asks the chain by the persisted signature and never sends again,
+// which is the whole point of keeping that signature.
+func (a *App) reconcileTransfers(limit int) int {
+	if limit <= 0 {
+		limit = 20
+	}
+	rows := a.db.AllRows("SELECT * FROM transfers WHERE state=? AND signature_intent IS NOT NULL LIMIT ?", transferStateExecuting, limit)
+	resolved := 0
+	for _, t := range rows {
+		signature := t.Str("signature_intent")
+		tx, err := a.chain().FetchFinalized(signature)
+		if err != nil || tx == nil {
+			continue
+		}
+		c := a.db.GetRow("SELECT * FROM confirmations WHERE id=?", t.Str("confirmation_id"))
+		if c == nil {
+			continue
+		}
+		if _, err := a.finishTransfer(c, tx, signature); err == nil {
+			resolved++
+		}
+	}
+	return resolved
 }
 
 func (a *App) transferOutcome(c *Row, t *Row) (JObj, error) {
