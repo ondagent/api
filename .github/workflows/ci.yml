@@ -37,12 +37,7 @@ jobs:
         run: go test ./... -short -vet=off -count=1
       - name: Keep the wallet signer out of the API and agent
         working-directory: .
-        run: |
-          if git grep -in privy -- 'backend-go/*.go' backend-go/go.mod 'agent/*.ts' 'agent/*.js' 'agent/*.mjs' 'agent/*.json' ':!*_test.go'; then
-            exit 1
-          else
-            test "$?" -eq 1
-          fi
+        run: bash deploy/test_privy_guard.sh
       - name: Rehearse the Azure deploy script with stubs (promotion and rollback)
         working-directory: .
         run: bash deploy/test_azure_cd.sh
