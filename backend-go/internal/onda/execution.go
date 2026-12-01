@@ -124,6 +124,15 @@ func (a *App) prepareSigning(c *Row) (JObj, error) {
 	if !hasTx || txB64 == "" {
 		return nil, a.failReal(c, "", "NO_TRANSACTION", "La cotización no trajo transacción de Jupiter")
 	}
+	policy, err := a.evaluatePolicy(txB64, address, q.Str("min_out_atomic"))
+	if err != nil {
+		return nil, err
+	}
+	a.recordPolicy(q.Str("id"), policy)
+	if policy.Verdict != policyVerdictOK {
+		return nil, a.failReal(c, "", "TX_POLICY_VIOLATION",
+			"La transacción de Jupiter no pasó la política de seguridad: "+strings.Join(policy.Reasons, ", "))
+	}
 	gas := quoteGas(q)
 	solLamports, err := a.chain().solBalance(address)
 	if err != nil {
@@ -155,6 +164,7 @@ func (a *App) prepareSigning(c *Row) (JObj, error) {
 			F("transactionB64", txB64), F("walletAddress", address),
 			F("quoteId", q.Str("id")), F("expiresAt", q.Str("expires_at")),
 			F("network", a.chain().network()),
+			F("policy", policy.JSON()),
 		)),
 		F("message", fmt.Sprintf("Firmá con tu wallet %s. Onda no tiene tu clave: la firma sale de Phantom.", shortAddr(address))),
 	), nil

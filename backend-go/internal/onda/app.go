@@ -1666,6 +1666,9 @@ func (a *App) handleGetConfirmation(w http.ResponseWriter, r *http.Request) erro
 	if receiptPayload != nil {
 		payload = append(payload, F("receipt", receiptPayload))
 	}
+	if policy := a.policyOf(c.Str("quote_id")); policy != nil {
+		payload = append(payload, F("policy", policy.JSON()))
+	}
 	if decision := a.planDecision(c); decision != nil {
 		inToken, outToken := ByMint(c.Str("input_mint")), ByMint(c.Str("output_mint"))
 		if inToken != nil && outToken != nil {

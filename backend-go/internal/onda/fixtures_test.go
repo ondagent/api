@@ -32,6 +32,17 @@ type FixtureUpstream struct {
 	// first, which is what the deposit scan walks.
 	SignaturesFn func(address string) []string
 	SendCount    int
+	// SimErr, when set, is the error simulateTransaction reports, which is how
+	// a test drives the swap policy's failure path.
+	SimErr any
+	// AccountOwnerFn answers the owner of a token account for getAccountInfo.
+	AccountOwnerFn func(key string) (string, bool)
+	// LookupFn answers getAddressLookupTable for a v0 message key.
+	LookupFn func(key string) ([]string, bool)
+	// AmountFn answers the current balance of a token account.
+	AmountFn func(key string) (string, bool)
+	// PostAmountsFn answers the post-simulation balance of a token account.
+	PostAmountsFn func(key string) (string, bool)
 }
 
 func NewFixtureUpstream() *FixtureUpstream {
@@ -126,10 +137,87 @@ func (f *FixtureUpstream) roundTrip(req *http.Request) (*http.Response, error) {
 			return jsonResp(200, O(F("jsonrpc", "2.0"), F("id", id), F("result", 1000)))
 		}
 		if method == "simulateTransaction" {
+			params, _ := ObjGet(obj, "params").([]any)
+			value := O(F("err", f.SimErr), F("logs", []any{"Program log: fixture ok"}), F("unitsConsumed", float64(1000)))
+			if len(params) > 1 {
+				if opts, ok := params[1].(JObj); ok {
+					if cfgObj, ok := ObjGet(opts, "accounts").(JObj); ok {
+						addrs, _ := ObjGet(cfgObj, "addresses").([]any)
+						items := []any{}
+						for _, item := range addrs {
+							key, _ := item.(string)
+							owner, amount := "", ""
+							if f.AccountOwnerFn != nil {
+								owner, _ = f.AccountOwnerFn(key)
+							}
+							if f.PostAmountsFn != nil {
+								amount, _ = f.PostAmountsFn(key)
+							}
+							items = append(items, O(F("data", O(F("parsed", O(F("info", O(
+								F("owner", owner), F("tokenAmount", O(F("amount", amount))),
+							))))))))
+						}
+						value = append(value, F("accounts", items))
+					}
+				}
+			}
 			return jsonResp(200, O(F("jsonrpc", "2.0"), F("id", id), F("result", O(
 				F("context", O(F("slot", float64(1)))),
-				F("value", O(F("err", nil), F("logs", []any{"Program log: fixture ok"}), F("unitsConsumed", float64(1000)))),
+				F("value", value),
 			))))
+		}
+		if method == "getTokenAccountBalance" {
+			params, _ := ObjGet(obj, "params").([]any)
+			key := ""
+			if len(params) > 0 {
+				key, _ = params[0].(string)
+			}
+			amount := ""
+			if f.AmountFn != nil {
+				amount, _ = f.AmountFn(key)
+			}
+			return jsonResp(200, O(F("jsonrpc", "2.0"), F("id", id), F("result", O(
+				F("context", O(F("slot", float64(1)))),
+				F("value", O(F("amount", amount), F("decimals", float64(6)))),
+			))))
+		}
+		if method == "getAccountInfo" {
+			params, _ := ObjGet(obj, "params").([]any)
+			key := ""
+			if len(params) > 0 {
+				key, _ = params[0].(string)
+			}
+			owner, ok := "", false
+			if f.AccountOwnerFn != nil {
+				owner, ok = f.AccountOwnerFn(key)
+			}
+			if !ok {
+				return jsonResp(200, O(F("jsonrpc", "2.0"), F("id", id), F("result", O(F("context", O(F("slot", float64(1)))), F("value", nil)))))
+			}
+			return jsonResp(200, O(F("jsonrpc", "2.0"), F("id", id), F("result", O(
+				F("context", O(F("slot", float64(1)))),
+				F("value", O(F("data", O(F("parsed", O(F("info", O(F("owner", owner))))))))),
+			))))
+		}
+		if method == "getAddressLookupTable" {
+			params, _ := ObjGet(obj, "params").([]any)
+			key := ""
+			if len(params) > 0 {
+				key, _ = params[0].(string)
+			}
+			var addrs []string
+			ok := false
+			if f.LookupFn != nil {
+				addrs, ok = f.LookupFn(key)
+			}
+			if !ok {
+				return jsonResp(200, O(F("jsonrpc", "2.0"), F("id", id), F("result", O(F("value", nil)))))
+			}
+			items := []any{}
+			for _, a := range addrs {
+				items = append(items, a)
+			}
+			return jsonResp(200, O(F("jsonrpc", "2.0"), F("id", id), F("result", O(F("value", O(F("addresses", items)))))))
 		}
 		if method == "sendTransaction" {
 			params, _ := ObjGet(obj, "params").([]any)

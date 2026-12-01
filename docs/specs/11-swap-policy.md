@@ -9,9 +9,9 @@ Generalizar el catálogo de mints y habilitar la venta, y **cerrar la contradicc
 ## Alcance
 
 - Catálogo versionado de mints permitidos (reemplaza el registry hardcodeado de 4 activos).
-- Venta (`side:"sell"`), hoy rechazada con `REAL_SELL_UNSUPPORTED`, incluida la cotización.
-- **Política de transacción** (`txpolicy.go`): `Evaluate(quote, tx, wallet) → veredicto` con allowlist de programas, instrucciones permitidas y deltas simulados de **todas** las cuentas del usuario.
-- Error tipado `TX_POLICY_VIOLATION` y su exposición en `GET /api/v1/confirmations/{id}` → `policy`.
+- La venta paper ya existe; la venta con firma de wallet sigue rechazada con `REAL_SELL_UNSUPPORTED` y queda para la etapa siguiente: esta etapa cierra la política, no la venta real.
+- **Política de transacción** (`txpolicy.go`): `evaluatePolicy(tx, wallet, minOut) → veredicto` con allowlist de programas, instrucciones permitidas, control de destinatarios y deltas simulados de **todas** las cuentas del usuario que la transacción toca.
+- Error `TX_POLICY_VIOLATION` y su exposición en `GET /api/v1/confirmations/{id}` → `policy`.
 
 ## Fuera de alcance
 
@@ -52,12 +52,12 @@ Reglas, cada una con al menos un test negativo:
 
 1. **Programas permitidos** (allowlist cerrada, por red): `Jupiter v6`, `Token` y `Token-2022`, `Associated Token Account`, `System`, `Compute Budget`. Cualquier otro program id en la tx → violación. Allowlist en `txpolicy.go`, sin override por env (el registry hoy tampoco lo tiene).
 2. **Instrucciones permitidas**: transfer, transferChecked, close account solo de cuentas del propio usuario y solo si la política lo declara, approve/revoke **prohibidos**, setAuthority prohibido, delegate prohibido.
-3. **Cuentas con permiso de cambiar saldo**: exactamente `[wallet del usuario, ATA de origen, ATA de destino, cuenta de fee]`. Un `TokenDelta` sobre cualquier otra cuenta → violación (esto es el hueco que #36 señaló).
-4. **Simulación**: `simulateTransaction` con `sigVerify:false`; si la simulación falla o no devuelve `err:null` → `TX_POLICY_VIOLATION` con el log.
-5. **minOut vinculante**: `postAmount >= minOut` para el mint de salida; el resto de los deltas debe ser `<= 0` para los mints de entrada y `0` para cualquier otro.
+3. **Cuentas con permiso de cambiar saldo**: se vigilan el origen y el destino de cada transfer/transferChecked. Cada uno debe pertenecer al usuario o a la vault de Jupiter v6; una cuenta de cualquier otro dueño → `transfer_to_foreign_account`. Las cuentas del usuario tocadas tienen que ser exactamente dos (entrada y salida): cualquier otra → `unexpected_wallet_accounts` (esto es el hueco que #36 señaló).
+4. **Simulación**: `simulateTransaction` con `sigVerify:false` y `accounts` para las dos cuentas vigiladas; si la simulación falla o no devuelve `err:null` → `TX_POLICY_VIOLATION` con el log. Sin estado posterior de una cuenta vigilada → `POLICY_UNAVAILABLE`.
+5. **minOut vinculante**: se lee el saldo previo (`getTokenAccountBalance`) y se compara con el posterior que devuelve la simulación: el origen tiene que bajar (`input_did_not_decrease`) y el destino subir hasta al menos `minOut` (`output_did_not_increase`, `min_out_not_met`).
 6. **Veredicto publicado**: `GET /api/v1/confirmations/{id}` agrega `policy: { verdict:"ok"|"violation", programs:[…], balanceDeltas:[…], reasons:[…], simulatedAt }` para que la UI muestre los efectos antes de firmar.
 
-Códigos: `TX_POLICY_VIOLATION` 409 (con `details.reasons`), `POLICY_UNAVAILABLE` 503 (no se pudo simular: **no** se degrada a "permitir sin simular").
+Códigos: `TX_POLICY_VIOLATION` (la confirmation falla con `error_code` y el detalle en la auditoría, sin enviar nada), `POLICY_UNAVAILABLE` 503 (no se pudo simular: **no** se degrada a "permitir sin simular" ni "permitir sin verificarse").
 
 ## Compra y venta
 
@@ -67,10 +67,11 @@ Códigos: `TX_POLICY_VIOLATION` 409 (con `details.reasons`), `POLICY_UNAVAILABLE
 - La valuación USD en venta usa catálogo + Jupiter `price/v3` (solo lectura); sin precio → `PRICE_UNAVAILABLE` 503.
 - En devnet, cualquier camino real responde `JUPITER_DEVNET_UNAVAILABLE` 503 (existente): la etapa no habilita rutas reales, solo la cotización paper y la política.
 
-## Modelo de datos (migración `0007_asset_catalog.sql`)
+## Modelo de datos (migración `0008_asset_catalog.sql`)
 
 - `asset_catalog(version TEXT, mint TEXT, symbol TEXT, decimals INT, tradable INT, sellable INT, source TEXT, PRIMARY KEY(version, mint))`, sembrada con la versión vigente (aditiva: tabla nueva, sin tocar `quotes`).
-- `quote_policy(quote_id PRIMARY KEY, verdict TEXT, reasons TEXT, programs TEXT, deltas TEXT, simulated_at TEXT)` para persistir el veredicto que se muestra en el gate.
+- `quote_policy(quote_id PRIMARY KEY, verdict TEXT, reasons TEXT, programs TEXT, deltas TEXT, simulated_at TEXT)` para persistir el veredicto que se muestra en el gate. `deltas` guarda hoy `[]`: los deltas simulados viajan en la respuesta, no en la tabla.
+- `ExpectedPostgresSchemaVersion` pasa a `0008_asset_catalog`; el down revierte solo esta migración.
 
 ## Pruebas
 
@@ -79,15 +80,17 @@ Transacciones **maliciosas sintéticas** (fixtures base64 construidos en el test
 | Clase | Qué se arma | Esperado |
 |---|---|---|
 | delegate/approve | `Approve` con delegate = atacante | `TX_POLICY_VIOLATION` (`approve_not_allowed`) |
-| cierre de cuentas | `CloseAccount` de un ATA ajeno | violación |
-| transferencia extra | transfer adicional hacia atacante | violación (`unexpected_balance_delta`) |
+| cierre de cuentas | `CloseAccount` de un ATA ajeno | violación (`instruction_not_allowed:9`) |
+| transferencia extra | transfer adicional hacia atacante | violación (`transfer_to_foreign_account`) |
 | programa fuera de allowlist | instrucción a un program id desconocido | violación (`program_not_allowed`) |
-| subentrega | simulación con `minOut` no alcanzado | violación (`min_out_not_met`) |
+| subentrega | saldo posterior bajo `minOut` | violación (`min_out_not_met`) |
+| origen que no baja | saldo posterior del origen igual al previo | violación (`input_did_not_decrease`) |
 | fee payer distinto | fee payer ≠ wallet atada | violación |
-| simulación caída | RPC `simulateTransaction` con error | `POLICY_UNAVAILABLE` 503, no se permite |
+| simulación caída | `simulateTransaction` con `err` | violación (`simulation_failed`) |
+| transacción ilegible | bytes que no son una tx | `POLICY_UNAVAILABLE` 503, no se permite |
 | caso limpio | swap USDC→SOL canónico | `verdict:"ok"` |
 
-Más: venta paper, catálogo versionado (mismo `catalogVersion` ⇒ mismo contenido), `sellable:false` rechazado, y que **ninguna** ruta real quede habilitada (el listado de rutas reales no cambia).
+Más: catálogo versionado (mismo `catalogVersion` ⇒ mismo contenido), resolución de lookup tables v0, y que **ninguna** ruta real quede habilitada (el listado de rutas reales no cambia).
 
 ## Riesgos
 
