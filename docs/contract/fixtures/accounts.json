@@ -1,0 +1,80 @@
+{
+  "POST /api/v1/auth/verify-email": {
+    "status": 200,
+    "body": {
+      "verified": true,
+      "handle": "dino"
+    }
+  },
+  "POST /api/v1/auth/resend-verification": {
+    "status": 202,
+    "body": {
+      "ok": true
+    }
+  },
+  "POST /api/v1/auth/password/forgot": {
+    "status": 202,
+    "body": {
+      "ok": true
+    }
+  },
+  "POST /api/v1/auth/password/reset": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "sessionsRevoked": 2
+    }
+  },
+  "GET /api/v1/settings/sessions": {
+    "status": 200,
+    "body": {
+      "items": [
+        {
+          "id": "s_01",
+          "createdAt": "2026-12-01T12:00:00.000Z",
+          "expiresAt": "2026-12-01T20:00:00.000Z",
+          "ip": "190.0.0.4",
+          "userAgent": "Safari/605",
+          "current": true
+        },
+        {
+          "id": "s_02",
+          "createdAt": "2026-11-30T09:12:00.000Z",
+          "expiresAt": "2026-11-30T17:12:00.000Z",
+          "ip": "190.0.0.9",
+          "userAgent": "Chrome/140",
+          "current": false
+        }
+      ]
+    }
+  },
+  "DELETE /api/v1/settings/sessions/{id}": {
+    "status": 200,
+    "body": {
+      "revoked": true
+    }
+  },
+  "PATCH /api/v1/me": {
+    "status": 200,
+    "body": {
+      "id": "u_01",
+      "email": "dino@example.dev",
+      "handle": "dino",
+      "emailVerified": true
+    }
+  },
+  "DELETE /api/v1/me": {
+    "status": 200,
+    "body": {
+      "deleted": true
+    }
+  },
+  "POST /api/v1/auth/mfa/totp": {
+    "status": 200,
+    "body": {
+      "action": "enroll",
+      "otpauthUrl": "otpauth://totp/Onda:dino?secret=JBSWY3DPEHPK3PXP&issuer=Onda",
+      "activated": false
+    }
+  }
+}

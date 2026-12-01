@@ -1,0 +1,121 @@
+{
+  "POST /api/v1/transfers": {
+    "status": 201,
+    "body": {
+      "id": "c_01",
+      "kind": "transfer",
+      "status": "pending_confirmation",
+      "mode": "paper",
+      "network": "devnet",
+      "walletId": "w_01",
+      "to": "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU",
+      "toLabel": null,
+      "mint": "USDC",
+      "amountAtomic": "2500000",
+      "amountUsd": 2.5,
+      "fee": {
+        "lamports": 5000,
+        "sol": 0.000005,
+        "payer": "9xQeWvG816bUx9EPa2r5yY8o1uYb2qVYV6cR7oQx4ZsA"
+      },
+      "destination": {
+        "known": false,
+        "coolingDown": false,
+        "availableAt": null
+      },
+      "limits": {
+        "dailyUsd": 15,
+        "usedTodayUsd": 2.5,
+        "remainingTodayUsd": 12.5,
+        "notice": "límite provisional de USD 15, revisar antes de abrir al público"
+      },
+      "expiresAt": "2026-12-01T15:45:00.000Z"
+    }
+  },
+  "GET /api/v1/transfers/{id}": {
+    "status": 200,
+    "body": {
+      "id": "c_01",
+      "kind": "transfer",
+      "status": "confirmed",
+      "receipt": null
+    }
+  },
+  "POST /api/v1/confirmations/{id}/submit (pending)": {
+    "status": 200,
+    "body": {
+      "id": "c_01",
+      "status": "executing",
+      "mode": "paper",
+      "receipt": {
+        "signature": "5j7s6NiJS3JAkvgkoc18WVAsiSaci2pxB2A6ueCJP4tprA2TFg9wSyTLeYouxPBJEMzJinENTkpA52YStRW5Dia7",
+        "explorerUrl": "https://explorer.solana.com/tx/5j7s6?cluster=devnet",
+        "finality": "processing"
+      },
+      "message": "La transferencia se envió y está esperando finalidad. Te aviso acá cuando quede confirmada; no la reenvío."
+    }
+  },
+  "POST /api/v1/confirmations/{id}/submit (finalized)": {
+    "status": 200,
+    "body": {
+      "id": "c_01",
+      "status": "executed",
+      "mode": "paper",
+      "receipt": {
+        "signature": "5j7s6…",
+        "slot": 312345901,
+        "feeLamports": 5000,
+        "actualOutAtomic": "2500000",
+        "minOutAtomic": "2500000",
+        "finality": "finalized",
+        "explorerUrl": "https://explorer.solana.com/tx/5j7s6?cluster=devnet"
+      }
+    }
+  },
+  "error DESTINATION_COOLING_DOWN": {
+    "status": 409,
+    "body": {
+      "error": {
+        "code": "DESTINATION_COOLING_DOWN",
+        "message": "Ese destino es nuevo: esperá hasta 2026-12-02T15:00:00.000Z.",
+        "details": {
+          "availableAt": "2026-12-02T15:00:00.000Z"
+        }
+      }
+    }
+  },
+  "error LIMIT_EXCEEDED": {
+    "status": 422,
+    "body": {
+      "error": {
+        "code": "LIMIT_EXCEEDED",
+        "message": "Supera tu límite provisional de USD 15, revisar antes de abrir al público (usaste 14.5 de 15 USD hoy)",
+        "details": {
+          "dailyUsd": 15,
+          "perOrderUsd": 15,
+          "usedTodayUsd": 14.5,
+          "resetsAt": "2026-12-02T00:00:00.000Z",
+          "notice": "límite provisional de USD 15, revisar antes de abrir al público"
+        }
+      }
+    }
+  },
+  "error MINT_NOT_ALLOWED": {
+    "status": 422,
+    "body": {
+      "error": {
+        "code": "MINT_NOT_ALLOWED",
+        "message": "Solo SOL y USDC en devnet."
+      }
+    }
+  },
+  "error DESTINATION_NOT_ALLOWED": {
+    "status": 422,
+    "body": {
+      "error": {
+        "code": "DESTINATION_NOT_ALLOWED",
+        "message": "Ese destino no puede recibir transferencias (programa o dirección propia)."
+      }
+    }
+  }
+}

@@ -1,0 +1,63 @@
+{
+  "POST /api/v1/wallets/connected/challenge": {
+    "status": 200,
+    "body": {
+      "nonce": "b7d4f0c2e19a4c55",
+      "message": "Onda devnet wallet binding\naddress: 9xQeWvG816bUx9EPa2r5yY8o1uYb2qVYV6cR7oQx4ZsA\nnonce: b7d4f0c2e19a4c55\norigin: https://onda.app\nissued: 2026-12-01T15:40:00.000Z\nexpires: 2026-12-01T15:45:00.000Z",
+      "expiresAt": "2026-12-01T15:45:00.000Z"
+    }
+  },
+  "POST /api/v1/wallets/connected": {
+    "status": 200,
+    "body": {
+      "id": "w_01",
+      "walletAddress": "9xQeWvG816bUx9EPa2r5yY8o1uYb2qVYV6cR7oQx4ZsA",
+      "provider": "privy",
+      "custody": "non-custodial",
+      "mode": "paper",
+      "network": "devnet",
+      "usdcMint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+      "boundAt": "2026-12-01T15:41:02.000Z"
+    }
+  },
+  "DELETE /api/v1/wallets/{id}": {
+    "status": 200,
+    "body": {
+      "unbound": true,
+      "unboundAt": "2026-12-01T16:00:00.000Z"
+    }
+  },
+  "GET /api/v1/wallets/{id}/balances": {
+    "status": 200,
+    "body": {
+      "walletId": "w_01",
+      "network": "devnet",
+      "asOf": "2026-12-01T15:42:00.000Z",
+      "balances": [
+        {
+          "mint": "So11111111111111111111111111111111111111112",
+          "symbol": "SOL",
+          "amountAtomic": "2000000000",
+          "uiAmount": 2,
+          "usd": 300
+        },
+        {
+          "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+          "symbol": "USDC",
+          "amountAtomic": "12000000",
+          "uiAmount": 12,
+          "usd": 12
+        }
+      ]
+    }
+  },
+  "error PROOF_REQUIRED": {
+    "status": 409,
+    "body": {
+      "error": {
+        "code": "PROOF_REQUIRED",
+        "message": "Vinculá tu wallet con la prueba de posesión: el bind declarativo ya no se acepta."
+      }
+    }
+  }
+}
