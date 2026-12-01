@@ -32,16 +32,16 @@ const (
 // knownPrograms are accounts a transfer must never target: they are programs or
 // the system program itself, and sending SOL to them is not a payment.
 var knownPrograms = map[string]bool{
-	"11111111111111111111111111111111":              true,
-	"TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA":   true,
-	"ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL":  true,
-	"ComputeBudget111111111111111111111111111111":   true,
-	"JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4":   true,
-	"JUPiterc111111111111111111111111111111111111":  true,
-	"TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb":   true,
-	"SysvarRent111111111111111111111111111111111":   true,
-	"SysvarC1ock11111111111111111111111111111111":   true,
-	"BPFLoaderUpgradeab1e11111111111111111111111":   true,
+	"11111111111111111111111111111111":             true,
+	"TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA":  true,
+	"ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL": true,
+	"ComputeBudget111111111111111111111111111111":  true,
+	"JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4":  true,
+	"JUPiterc111111111111111111111111111111111111": true,
+	"TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb":  true,
+	"SysvarRent111111111111111111111111111111111":  true,
+	"SysvarC1ock11111111111111111111111111111111":  true,
+	"BPFLoaderUpgradeab1e11111111111111111111111":  true,
 }
 
 // transferCooldownWindow is the wait a brand-new destination must serve before
