@@ -140,9 +140,16 @@ expires: <ISO-8601, 5 minutos>
 | Firma | ed25519 de la clave cuya base58 es la dirección; otra clave → `PROOF_INVALID` |
 | Custodia | se guardan **solo** dirección pública y proveedor (`privy` o `phantom-connect`); ninguna clave, semilla ni secreto |
 | Desvincular | `DELETE /api/v1/wallets/{id}` marca `unbound_at` y **no** borra la fila: el rastro de qué dirección estuvo atada a qué cuenta se conserva |
-| Saldos | `GET /api/v1/wallets/{id}/balances` toma la dirección de la base, nunca de la query, y resuelve con el dueño en el `WHERE` (404 uniforme) |
+| Saldos | `GET /api/v1/wallets/{id}/balances` toma la dirección de la base, nunca de la query, y resuelve con el dueño y con `unbound_at IS NULL` en el `WHERE` (404 uniforme, también para una wallet ya desvinculada) |
+| Retención de desafíos | el barrido periódico borra los desafíos usados o vencidos; la fila es una autorización de cinco minutos, no un registro |
 
 Errores: `PROOF_REQUIRED` 409 (bind declarativo con el flag prendido), `PROOF_INVALID` 422, `PROOF_EXPIRED` 422, `ORIGIN_MISMATCH` 403, `ORIGIN_UNAVAILABLE` 503, `NETWORK_MISMATCH` 409, `RATE_LIMITED` 429 (10 desafíos por minuto por usuario).
+
+### Límites de confianza declarados
+
+- **El proveedor es atribución declarada, no un hecho probado.** El cliente manda `provider`, el servidor solo verifica que sea `privy` o `phantom-connect` y lo guarda tal cual: la firma prueba la clave, no cómo la sostiene el usuario. Ninguna decisión de seguridad puede ramificar sobre ese campo; si en una etapa futura hace falta confiar en él, habrá que derivarlo de evidencia del servidor.
+- **Una misma dirección puede quedar activa en varias cuentas.** El índice único parcial es por `(user_id, solana_address)`: cada vinculación exige una prueba de posesión real, y una persona puede tener varias cuentas. Con el límite provisional de USD 15 por usuario, esto permite multiplicar el techo registrando cuentas. Queda declarado y es aceptable mientras sea devnet/paper; al abrir al público hay que decidir si el límite se cuenta por dirección en lugar de por usuario.
+- **El header `Origin` es informativo.** Se rechaza si viene y no coincide, pero su ausencia no bloquea: la autoridad es el `origin` grabado dentro del mensaje firmado. No convertir esta validación en control de acceso.
 
 ### Datos (migración `0005_wallet_binding.sql`)
 

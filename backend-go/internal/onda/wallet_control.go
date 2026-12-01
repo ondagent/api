@@ -54,6 +54,14 @@ func (a *App) walletOrigin(r *http.Request) (string, error) {
 	return cfgOrigin, nil
 }
 
+// pruneWalletChallenges deletes the challenges that can no longer be used:
+// expired ones and the ones already consumed. Without it every bind attempt
+// leaves a row behind for good, since nothing else reads the table after
+// verification.
+func (a *App) pruneWalletChallenges() {
+	a.db.Run("DELETE FROM wallet_challenges WHERE used_at IS NOT NULL OR expires_at < ?", NowIso())
+}
+
 func (a *App) handleWalletChallenge(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("cache-control", "no-store")
 	ctx := &reqCtx{}
@@ -255,7 +263,7 @@ func (a *App) handleWalletBalances(w http.ResponseWriter, r *http.Request) error
 	if err := a.auth(r, ctx); err != nil {
 		return err
 	}
-	row := a.db.GetRow("SELECT * FROM wallets WHERE id=? AND user_id=?", r.PathValue("id"), ctx.userID)
+	row := a.db.GetRow("SELECT * FROM wallets WHERE id=? AND user_id=? AND unbound_at IS NULL", r.PathValue("id"), ctx.userID)
 	if row == nil {
 		return makeErr("NOT_FOUND", "Wallet no encontrada", 404)
 	}

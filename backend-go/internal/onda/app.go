@@ -149,7 +149,11 @@ func (a *App) startSweepers() {
 			a.CleanupExpiredDemo("")
 		}()
 	})
-	a.stopSweepers = []func(){stop1, stop2, stopReconcile}
+	stopChallenges := every(300000, func() {
+		defer func() { _ = recover() }()
+		a.pruneWalletChallenges()
+	})
+	a.stopSweepers = []func(){stop1, stop2, stopReconcile, stopChallenges}
 	if stop3 != nil {
 		a.stopSweepers = append(a.stopSweepers, stop3)
 	}

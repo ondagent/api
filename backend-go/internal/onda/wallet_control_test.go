@@ -184,4 +184,34 @@ func TestUnbindAndWalletBalancesOwnership(t *testing.T) {
 	if row == nil || row.Str("unbound_at") == "" || row.Str("solana_address") != key.address {
 		t.Fatal("unbind must keep the address and only mark the binding inactive")
 	}
+	// Once unbound, the owner can no longer read that address through the API.
+	if st, body := doJSON(t, srv, "GET", "/api/v1/wallets/"+walletID+"/balances", "", user.headers()); st != 404 {
+		t.Fatalf("balances after unbind: %d %s", st, body)
+	}
+}
+
+// Challenges are single-use and short-lived, so the sweep must not keep them:
+// the row is a five-minute authorization, not a record.
+func TestWalletChallengesArePrunedAfterUseOrExpiry(t *testing.T) {
+	app, srv, user := e2App(t)
+	key := newWalletKey(t)
+	nonce, message := challenge(t, srv, user, key, "")
+	if st, body := doJSON(t, srv, "POST", "/api/v1/wallets/connected",
+		fmt.Sprintf("{\"address\":%q,\"network\":\"devnet\",\"nonce\":%q,\"signature\":%q}", key.address, nonce, key.sign(message)),
+		user.headers()); st != 200 {
+		t.Fatalf("bind: %d %s", st, body)
+	}
+	// A second challenge that nobody signs expires on its own.
+	challenge(t, srv, user, key, "")
+	app.db.Run("UPDATE wallet_challenges SET expires_at=? WHERE used_at IS NULL", isoMs(NowMs()-1000))
+	app.pruneWalletChallenges()
+	if n := app.db.GetRow("SELECT COUNT(*) AS n FROM wallet_challenges").Int("n"); n != 0 {
+		t.Fatalf("challenges should be pruned, %d left", n)
+	}
+	// A live challenge survives the sweep.
+	challenge(t, srv, user, key, "")
+	app.pruneWalletChallenges()
+	if n := app.db.GetRow("SELECT COUNT(*) AS n FROM wallet_challenges").Int("n"); n != 1 {
+		t.Fatalf("open challenge must survive, %d left", n)
+	}
 }
