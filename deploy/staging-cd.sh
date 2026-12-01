@@ -14,7 +14,7 @@ rg="${ONDA_AZ_RG:?ONDA_AZ_RG is required (staging resource group)}"
 app="${ONDA_AZ_APP:?ONDA_AZ_APP is required (staging container app)}"
 [[ "$rg" == rg-onda-staging && "$app" == onda-stg ]] ||
   { echo "refusing: $rg/$app is not the approved staging target" >&2; exit 1; }
-[[ "$image" =~ ^[a-z0-9.-]+\.azurecr\.io/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$ ]]
+[[ "$image" =~ ^acrondastaging\.azurecr\.io/onda-api@sha256:[0-9a-f]{64}$ ]]
 [[ "$api_sha" =~ ^[0-9a-f]{40}$ ]]
 dry="${ONDA_CD_DRY_RUN:-false}"
 export AZURE_CORE_ONLY_SHOW_ERRORS=true AZURE_CORE_COLLECT_TELEMETRY=false

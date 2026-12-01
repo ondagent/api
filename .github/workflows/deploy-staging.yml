@@ -1,78 +1,71 @@
-name: Deploy staging (devnet)
+name: Publish staging image (devnet)
 
-# Continuous delivery for the isolated staging environment only. Production has
-# its own workflow (deploy.yml) and its own script (azure-cd.sh); this one cannot
-# reach either: the script rejects any target other than rg-onda-staging/onda-stg
-# and the OIDC identity only holds roles in that resource group.
+# Publishing does not deploy. Only run from the approved staging branch.
 on:
   workflow_dispatch:
     inputs:
       api_sha:
-        description: API SHA on main to deploy
+        description: Full API SHA at the tip of staging
         required: true
         type: string
 
 permissions:
   contents: read
-  id-token: write
 
 concurrency:
   group: onda-staging-deploy
   cancel-in-progress: false
 
 jobs:
-  deploy:
-    name: Build, publish and promote staging
+  publish:
+    name: Verify staging isolation and publish image
+    if: github.repository == 'ondagent/api' && github.ref == 'refs/heads/staging'
+    permissions:
+      contents: read
+      id-token: write
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     environment: staging
     env:
-      ONDA_AZ_RG: rg-onda-staging
-      ONDA_AZ_APP: onda-stg
       REGISTRY: acrondastaging.azurecr.io
+      API_SHA: ${{ inputs.api_sha }}
+      AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.api_sha }}
-          fetch-depth: 0
           persist-credentials: false
-      - name: Refuse a SHA that is not on main
+      - name: Require the selected staging SHA
         run: |
           set -euo pipefail
-          git fetch --quiet origin main
-          git merge-base --is-ancestor "${{ inputs.api_sha }}" origin/main
-          echo "API SHA ${{ inputs.api_sha }} is on main"
+          [[ "$API_SHA" =~ ^[0-9a-f]{40}$ && "$API_SHA" == "$GITHUB_SHA" ]]
+          [[ "$(git rev-parse HEAD)" == "$API_SHA" ]]
+      - name: Build staging API image without Azure credentials
+        run: |
+          set -euo pipefail
+          docker build --platform linux/amd64 --target api -f deploy/Dockerfile.go -t "$REGISTRY/onda-api:stg-$API_SHA" .
       - name: Azure login (OIDC, staging identity)
         uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
           client-id: ${{ vars.STAGING_AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-          allow-no-subscriptions: true
-      - name: Report what this identity can reach
+      - name: Require proof of staging RBAC isolation
         run: |
           set -euo pipefail
-          echo "### Staging identity check" >> "$GITHUB_STEP_SUMMARY"
-          az role assignment list --assignee "${{ vars.STAGING_AZURE_CLIENT_ID }}" --all \
-            --query '[].{scope:scope,role:roleDefinitionName}' -o table >> "$GITHUB_STEP_SUMMARY" || true
-          # A read of production metadata must be refused by RBAC. Any other
-          # failure (network, CLI) is reported as inconclusive, never as proof.
-          if err="$(az containerapp show -n onda -g rg-agent-trading-preview --query name -o tsv 2>&1)"; then
+          [[ "$(az acr show -g rg-onda-staging -n acrondastaging --query loginServer -o tsv)" == "$REGISTRY" ]]
+          uri="https://management.azure.com/subscriptions/$AZURE_SUBSCRIPTION_ID/resourceGroups/rg-agent-trading-preview/providers/Microsoft.App/containerApps/onda?api-version=2024-03-01"
+          if err="$(az rest --method get --url "$uri" --output none 2>&1)"; then
             echo "::error::the staging identity can read the production app; refusing"
             exit 1
-          elif grep -qiE 'authorizationfailed|does not have authorization|forbidden' <<< "$err"; then
-            echo "production app refused by RBAC: $err" >> "$GITHUB_STEP_SUMMARY"
+          elif grep -qi 'AuthorizationFailed' <<< "$err"; then
+            echo "Staging registry read succeeded; production app read denied by Azure RBAC." >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "::warning::production reachability check was inconclusive: $err"
+            echo "::error::production RBAC check was inconclusive; refusing to publish"
+            exit 1
           fi
-      - name: Build and push the staging image
+      - name: Push the staging image
         run: |
           set -euo pipefail
-          tag="onda-api:stg-${GITHUB_SHA:0:12}-${GITHUB_RUN_NUMBER}"
-          az acr build --registry "${REGISTRY%%.*}" --image "$tag" \
-            --file deploy/Dockerfile.go --platform linux/amd64 .
-          echo "IMAGE=$REGISTRY/$tag" >> "$GITHUB_ENV"
-      - name: Promote with staging invariants
-        env:
-          ONDA_CD_DRY_RUN: "true"
-        run: bash deploy/staging-cd.sh "$IMAGE" "${{ inputs.api_sha }}"
+          az acr login --name "${REGISTRY%%.*}"
+          docker push "$REGISTRY/onda-api:stg-$API_SHA"
+          docker image inspect --format '{{index .RepoDigests 0}}' "$REGISTRY/onda-api:stg-$API_SHA" >> "$GITHUB_STEP_SUMMARY"

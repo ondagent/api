@@ -16,7 +16,7 @@ func stagingConfig() *Config {
 		StagingDBHosts:       []string{"pg-onda-stg.postgres.database.azure.com"},
 		SessionSecret:        strings.Repeat("s", 48),
 		Backend:              DialectPostgres,
-		DatabaseURL:          "postgres://onda:pw@pg-onda-stg.postgres.database.azure.com:5432/onda_stg?sslmode=require",
+		DatabaseURL:          "postgres://onda:pw@pg-onda-stg.postgres.database.azure.com:5432/onda_stg?sslmode=verify-full",
 		ExecutionEnabled:     false,
 		ExecutionNetwork:     networkDevnet,
 		ExecutionMode:        "paper",
@@ -67,11 +67,15 @@ func TestStagingRefusesUnsafeConfig(t *testing.T) {
 		}, "ONDA_DB_BACKEND"},
 		{"empty database url", func(c *Config) { c.DatabaseURL = "" }, "DATABASE_URL"},
 		{"production database", func(c *Config) {
-			c.DatabaseURL = "postgres://onda:pw@pg-onda-prod.postgres.database.azure.com:5432/onda?sslmode=require"
+			c.DatabaseURL = "postgres://onda:pw@pg-onda-prod.postgres.database.azure.com:5432/onda_stg?sslmode=verify-full"
 		}, "ONDA_STAGING_DB_HOSTS"},
+		{"database host override", func(c *Config) { c.DatabaseURL += "&host=prod.invalid" }, "DATABASE_URL"},
+		{"database malformed URL", func(c *Config) { c.DatabaseURL = "postgres://test:synthetic-marker%ZZ@pg:5432/onda_stg" }, "DATABASE_URL"},
 		{"no host allowlist", func(c *Config) { c.StagingDBHosts = nil }, "ONDA_STAGING_DB_HOSTS"},
 		{"mainnet rpc", func(c *Config) { c.RPCURL = "https://api.mainnet-beta.solana.com" }, "SOLANA_RPC_URL"},
 		{"wallet rpc not devnet", func(c *Config) { c.WalletDevnetRPCURL = "https://api.mainnet-beta.solana.com" }, "WALLET_DEVNET_RPC_URL"},
+		{"wallet rpc wrong host with devnet marker", func(c *Config) { c.WalletDevnetRPCURL = "https://rpc.invalid/?api-key=synthetic-marker-devnet" }, "WALLET_DEVNET_RPC_URL"},
+		{"mainnet fallback", func(c *Config) { c.RPCFallback = "https://solana-rpc.publicnode.com" }, "SOLANA_RPC_FALLBACK_URL"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -83,6 +87,9 @@ func TestStagingRefusesUnsafeConfig(t *testing.T) {
 			}
 			if !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("error %q does not name %q", err, tc.want)
+			}
+			if strings.Contains(err.Error(), "synthetic-marker") {
+				t.Fatal("config error exposed a credential")
 			}
 		})
 	}
@@ -130,7 +137,8 @@ func TestDefaultConfigReadsStagingEnv(t *testing.T) {
 	t.Setenv("ONDA_STAGING_DB_HOSTS", "pg-onda-stg.postgres.database.azure.com, localhost")
 	t.Setenv("SESSION_SECRET", strings.Repeat("k", 40))
 	t.Setenv("ONDA_DB_BACKEND", "postgres")
-	t.Setenv("DATABASE_URL", "postgres://onda:pw@pg-onda-stg.postgres.database.azure.com:5432/onda_stg")
+	t.Setenv("DATABASE_URL", "postgres://onda:pw@pg-onda-stg.postgres.database.azure.com:5432/onda_stg?sslmode=verify-full")
+	t.Setenv("SOLANA_RPC_FALLBACK_URL", "")
 	t.Setenv("SOLANA_RPC_URL", "https://api.devnet.solana.com")
 
 	cfg := DefaultConfig()

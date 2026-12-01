@@ -153,13 +153,13 @@ func (c *Config) Validate() error {
 		return nil
 	case envStaging:
 	default:
-		return fmt.Errorf("unsupported ONDA_ENV=%q: use %s or %s", c.Env, envProduction, envStaging)
+		return fmt.Errorf("unsupported ONDA_ENV: use %s or %s", envProduction, envStaging)
 	}
 	if c.ExecutionEnabled {
 		return fmt.Errorf("ONDA_ENV=staging forbids EXECUTION_ENABLED=true")
 	}
 	if c.ExecutionNetwork != networkDevnet {
-		return fmt.Errorf("ONDA_ENV=staging requires EXECUTION_NETWORK=%s (got %q)", networkDevnet, c.ExecutionNetwork)
+		return fmt.Errorf("ONDA_ENV=staging requires EXECUTION_NETWORK=%s", networkDevnet)
 	}
 	if c.SessionSecret == defaultSessionSecret || len(c.SessionSecret) < 32 {
 		return fmt.Errorf("ONDA_ENV=staging requires a SESSION_SECRET of at least 32 bytes that is not the development placeholder")
@@ -182,15 +182,31 @@ func (c *Config) Validate() error {
 		}
 	}
 	if !allowed {
-		return fmt.Errorf("ONDA_ENV=staging refuses DATABASE_URL host %q: not in ONDA_STAGING_DB_HOSTS", host)
+		return fmt.Errorf("ONDA_ENV=staging refuses DATABASE_URL host outside ONDA_STAGING_DB_HOSTS")
 	}
-	if strings.Contains(strings.ToLower(c.RPCURL), "mainnet") {
-		return fmt.Errorf("ONDA_ENV=staging refuses a mainnet SOLANA_RPC_URL")
+	if !isDevnetRPC(c.RPCURL) {
+		return fmt.Errorf("ONDA_ENV=staging requires an approved devnet SOLANA_RPC_URL")
 	}
-	if !strings.Contains(strings.ToLower(c.WalletDevnetRPCURL), "devnet") {
-		return fmt.Errorf("ONDA_ENV=staging requires WALLET_DEVNET_RPC_URL to point at devnet (got %q)", c.WalletDevnetRPCURL)
+	if !isDevnetRPC(c.WalletDevnetRPCURL) {
+		return fmt.Errorf("ONDA_ENV=staging requires an approved WALLET_DEVNET_RPC_URL")
+	}
+	if c.RPCFallback != "" {
+		return fmt.Errorf("ONDA_ENV=staging forbids SOLANA_RPC_FALLBACK_URL")
 	}
 	return nil
+}
+
+func isDevnetRPC(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
+		return false
+	}
+	switch strings.ToLower(u.Host) {
+	case "api.devnet.solana.com", "devnet.helius-rpc.com":
+		return true
+	default:
+		return false
+	}
 }
 
 func databaseHost(raw string) (string, error) {
@@ -198,17 +214,29 @@ func databaseHost(raw string) (string, error) {
 		return "", fmt.Errorf("DATABASE_URL is empty")
 	}
 	u, err := url.Parse(raw)
-	if err != nil {
-		return "", fmt.Errorf("DATABASE_URL is not a URL: %v", err)
+	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") || u.Fragment != "" {
+		return "", fmt.Errorf("DATABASE_URL must be a PostgreSQL URL")
 	}
 	host := strings.ToLower(u.Hostname())
-	if host == "" {
-		return "", fmt.Errorf("DATABASE_URL has no host")
+	if host == "" || strings.Contains(host, ",") || u.Port() != "5432" || u.User == nil || u.User.Username() == "" || u.Path != "/onda_stg" {
+		return "", fmt.Errorf("DATABASE_URL must specify one staging host, port 5432, username and onda_stg database")
+	}
+	q, err := url.ParseQuery(u.RawQuery)
+	if err != nil || len(q) != 1 || len(q["sslmode"]) != 1 {
+		return "", fmt.Errorf("DATABASE_URL may specify only sslmode")
+	}
+	if q.Get("sslmode") != "verify-full" && !(host == "pg" && q.Get("sslmode") == "disable") {
+		return "", fmt.Errorf("DATABASE_URL requires sslmode=verify-full outside local compose")
 	}
 	return host, nil
 }
 
 func DefaultConfig() *Config {
+	env := normalizeEnv(envOr("ONDA_ENV", envProduction))
+	rpcFallback := "https://solana-rpc.publicnode.com"
+	if env == envStaging {
+		rpcFallback = ""
+	}
 	backend, err := NormalizeBackend(envOr("ONDA_DB_BACKEND", ""))
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "[db] WARNING: %v; keeping SQLite\n", err)
@@ -216,7 +244,7 @@ func DefaultConfig() *Config {
 	}
 	return &Config{
 		Port:                 int(numEnv("PORT", 3001)),
-		Env:                  normalizeEnv(envOr("ONDA_ENV", envProduction)),
+		Env:                  env,
 		StagingDBHosts:       splitList(envOr("ONDA_STAGING_DB_HOSTS", "")),
 		SessionSecret:        envOr("SESSION_SECRET", defaultSessionSecret),
 		DatabasePath:         envOr("DATABASE_PATH", "./data/app.sqlite"),
@@ -227,7 +255,7 @@ func DefaultConfig() *Config {
 		PGMaxIdleConns:       int(numEnv("ONDA_PG_MAX_IDLE_CONNS", 10)),
 		PGConnMaxLifetimeMs:  int64(numEnv("ONDA_PG_CONN_MAX_LIFETIME_MS", 0)),
 		RPCURL:               envOr("SOLANA_RPC_URL", "https://api.mainnet-beta.solana.com"),
-		RPCFallback:          envOr("SOLANA_RPC_FALLBACK_URL", "https://solana-rpc.publicnode.com"),
+		RPCFallback:          envOr("SOLANA_RPC_FALLBACK_URL", rpcFallback),
 		WalletDevnetRPCURL:   envOr("WALLET_DEVNET_RPC_URL", "https://api.devnet.solana.com"),
 		AgentWallet:          envOr("AGENT_WALLET_ADDRESS", "DbjQkyag5Fnb8tbWe2BFWFAXmYrn6qAWDqk5Uqv2pCcu"),
 		SimulationProofTaker: envOr("SIMULATION_PROOF_TAKER", "2AQdpHJ2JpcEgPiATUXjQxA8QmafFegfQwSLWSprPicm"),

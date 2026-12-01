@@ -416,13 +416,16 @@ func (u *Upstream) RPC(cfg *Config, method string, params []any, retries int) (a
 				continue
 			}
 			if apiErr, ok := err.(*ApiError); ok && apiErr.Code == "RPC_ERROR" {
+				if cfg.Env == envStaging {
+					return nil, &ApiError{Code: "RPC_ERROR", Msg: "devnet RPC rejected the request", Status: 502}
+				}
 				return nil, err
 			}
 			time.Sleep(time.Duration(500*(i+1)) * time.Millisecond)
 		}
 	}
 	msg := "sin respuesta"
-	if lastErr != nil {
+	if lastErr != nil && cfg.Env != envStaging {
 		msg = lastErr.Error()
 	}
 	return nil, &ApiError{Code: "RPC_UNAVAILABLE", Msg: "RPC " + method + " falló: " + msg, Status: 502}

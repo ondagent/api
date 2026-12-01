@@ -462,18 +462,20 @@ func (a *App) bodyFor(w http.ResponseWriter, r *http.Request) (JObj, bool) {
 func bodyField(body JObj, key string) any { return ObjGet(body, key) }
 
 func (a *App) handleHealth(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, O(
+	body := O(
 		F("ok", true),
 		F("version", a.cfg.ServerVersion),
 		F("executionEnabled", a.cfg.ExecutionEnabled),
-		F("env", a.cfg.Env),
-		F("network", a.cfg.ExecutionNetwork),
 		F("agentMode", a.cfg.AgentMode),
 		F("mcpEnabled", a.cfg.MCPEnabled),
 		F("mcpContractVersion", a.cfg.MCPContractVersion),
 		F("sseEnabled", true),
 		F("demoModeEnabled", a.cfg.DemoModeEnabled),
-	))
+	)
+	if a.cfg.Env == envStaging {
+		body = append(body, F("env", a.cfg.Env), F("network", a.cfg.ExecutionNetwork))
+	}
+	writeJSON(w, 200, body)
 }
 
 // ---- auth routes ----
