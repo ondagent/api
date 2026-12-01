@@ -473,12 +473,33 @@ type SimResult struct {
 	Logs          []string
 	UnitsConsumed *float64
 	Slot          *float64
+	Accounts      map[string]SimAccount
+}
+
+// SimAccount is the post-execution state of one account a simulation watched.
+// TokenAmount is empty for accounts that are not token accounts.
+type SimAccount struct {
+	Owner       string
+	TokenAmount string
 }
 
 func (u *Upstream) Simulate(cfg *Config, txB64 string) (*SimResult, error) {
-	result, err := u.RPC(cfg, "simulateTransaction", []any{txB64, O(
-		F("sigVerify", false), F("replaceRecentBlockhash", true), F("encoding", "base64"),
-	)}, 4)
+	return u.SimulateAccounts(cfg, txB64, nil)
+}
+
+// SimulateAccounts simulates a transaction and asks the cluster for the
+// post-execution state of the given accounts, which is what turns a simulation
+// into balance deltas the policy can judge.
+func (u *Upstream) SimulateAccounts(cfg *Config, txB64 string, accounts []string) (*SimResult, error) {
+	opts := O(F("sigVerify", false), F("replaceRecentBlockhash", true), F("encoding", "base64"))
+	if len(accounts) > 0 {
+		addrs := []any{}
+		for _, key := range accounts {
+			addrs = append(addrs, key)
+		}
+		opts = append(opts, F("accounts", O(F("encoding", "jsonParsed"), F("addresses", addrs))))
+	}
+	result, err := u.RPC(cfg, "simulateTransaction", []any{txB64, opts}, 4)
 	if err != nil {
 		return nil, err
 	}
@@ -496,6 +517,24 @@ func (u *Upstream) Simulate(cfg *Config, txB64 string) (*SimResult, error) {
 			if units, ok := ObjGet(v, "unitsConsumed").(float64); ok {
 				f := units
 				out.UnitsConsumed = &f
+			}
+			if list, ok := ObjGet(v, "accounts").([]any); ok && len(list) == len(accounts) {
+				out.Accounts = map[string]SimAccount{}
+				for i, item := range list {
+					acc, ok := item.(JObj)
+					if !ok {
+						continue
+					}
+					data, _ := ObjGet(acc, "data").(JObj)
+					parsed, _ := ObjGet(data, "parsed").(JObj)
+					info, _ := ObjGet(parsed, "info").(JObj)
+					owner, _ := ObjGet(info, "owner").(string)
+					amount := ""
+					if ta, ok := ObjGet(info, "tokenAmount").(JObj); ok {
+						amount, _ = ObjGet(ta, "amount").(string)
+					}
+					out.Accounts[accounts[i]] = SimAccount{Owner: owner, TokenAmount: amount}
+				}
 			}
 		}
 		if ctx, ok := ObjGet(obj, "context").(JObj); ok {

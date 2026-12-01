@@ -150,6 +150,7 @@ func (a *App) startSweepers() {
 			a.CleanupExpiredDemo("")
 		}()
 	})
+	a.seedCatalog()
 	stopChallenges := every(300000, func() {
 		defer func() { _ = recover() }()
 		a.pruneWalletChallenges()
@@ -264,6 +265,10 @@ func (a *App) Handler() http.Handler {
 		register("POST /api/v1/wallets/connected/challenge", a.wrapErr(a.handleWalletChallenge))
 		register("DELETE /api/v1/wallets/{id}", a.wrapErr(a.handleUnbindWallet))
 		register("GET /api/v1/wallets/{id}/balances", a.wrapErr(a.handleWalletBalances))
+	}
+	if a.cfg.FeatureSwapsGeneric {
+		register("GET /api/v1/catalog", a.handleCatalog)
+		register("GET /api/v1/catalog/pairs", a.handleCatalogPairs)
 	}
 	if a.cfg.FeatureTransfers {
 		register("GET /api/v1/wallets/{id}/receive", a.wrapErr(a.handleReceive))
@@ -1660,6 +1665,9 @@ func (a *App) handleGetConfirmation(w http.ResponseWriter, r *http.Request) erro
 	)
 	if receiptPayload != nil {
 		payload = append(payload, F("receipt", receiptPayload))
+	}
+	if policy := a.policyOf(c.Str("quote_id")); policy != nil {
+		payload = append(payload, F("policy", policy.JSON()))
 	}
 	if decision := a.planDecision(c); decision != nil {
 		inToken, outToken := ByMint(c.Str("input_mint")), ByMint(c.Str("output_mint"))

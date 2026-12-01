@@ -337,6 +337,10 @@ func (db *DB) initSchema() error {
 		`CREATE TABLE IF NOT EXISTS transfers(id TEXT PRIMARY KEY,confirmation_id TEXT UNIQUE NOT NULL,user_id TEXT NOT NULL,wallet_id TEXT NOT NULL,client_transfer_id TEXT NOT NULL,mint TEXT NOT NULL,amount_atomic TEXT NOT NULL,amount_usd REAL NOT NULL,to_address TEXT NOT NULL,to_known INTEGER NOT NULL,transaction_b64 TEXT,signature_intent TEXT,state TEXT NOT NULL,error_code TEXT,created_at TEXT NOT NULL,UNIQUE(user_id,client_transfer_id))`,
 		`CREATE INDEX IF NOT EXISTS transfers_user ON transfers(user_id,created_at)`,
 		`CREATE INDEX IF NOT EXISTS transfers_destination ON transfers(user_id,to_address,state)`,
+		// E4 catalog and transaction policy verdicts (migration 0008 on
+		// PostgreSQL).
+		`CREATE TABLE IF NOT EXISTS asset_catalog(version TEXT NOT NULL,mint TEXT NOT NULL,symbol TEXT NOT NULL,decimals INTEGER NOT NULL,tradable INTEGER NOT NULL,sellable INTEGER NOT NULL,source TEXT NOT NULL,PRIMARY KEY(version,mint))`,
+		`CREATE TABLE IF NOT EXISTS quote_policy(quote_id TEXT PRIMARY KEY,verdict TEXT NOT NULL,reasons TEXT NOT NULL,programs TEXT NOT NULL,deltas TEXT NOT NULL,simulated_at TEXT NOT NULL)`,
 	}
 	for _, s := range stmts {
 		if _, err := db.Exec(s); err != nil {
