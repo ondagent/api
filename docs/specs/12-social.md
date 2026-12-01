@@ -1,0 +1,91 @@
+# 12 — Social paper y copy como propuestas (E5)
+
+Contrato C0 · estado **unstable** hasta E5. Detrás de `FEATURE_SOCIAL` (`false` por default). **Solo paper**: nada de copy-trading real, ni exposición a terceros sin revisión legal (decisión de Dino, Anexo B).
+
+## Objetivo
+
+Perfil y handle públicos, amigos, visibilidad de cartera `private` por defecto, follows, y copy-trading **como propuestas** que el seguidor confirma por el mismo gate. Nunca autoejecución.
+
+## Alcance
+
+- Perfil con handle (de E1) y nombre visible.
+- Amistades: solicitud, aceptación, rechazo, bloqueo.
+- Visibilidad: `private | friends | public`, default **private**, con `hideAmounts` (porcentajes en vez de montos).
+- Follows unidireccionales con perfil público.
+- Copy: suscripción con tope en USD; cada operación del líder genera una **propuesta** en la cola del seguidor que pasa por el gate.
+- 404 uniforme para ownership y para recursos invisibles; rate limit y reporte de abuso.
+
+## Fuera de alcance
+
+- Ejecución automática de copy (fuera del plan), leaderboards, feed público, mensajería, notificaciones push.
+- Exponer la dirección on-chain de otro usuario: **no** se publica por defecto (permite rastrear fondos y doxxear).
+
+## Modelo de privacidad
+
+| Quién mira | private | friends | public |
+|---|---|---|---|
+| El dueño | completa | completa | completa |
+| Amigo | 404 | completa (montos ocultos si `hideAmounts`) | ídem friends |
+| Seguidor / desconocido | 404 | 404 | solo si `public` |
+| Anónimo (sin sesión) | 404 | 404 | 404 (todas las rutas exigen sesión) |
+
+La respuesta de portfolio ajeno es una **vista separada** (`GET /api/v1/users/{handle}/portfolio`), nunca el objeto propio con campos omitidos: así no hay forma de que un endpoint nuevo reutilice el serializer propio y filtre.
+
+```json
+{ "handle": "dino", "displayName": "Dino", "visibility": "friends", "relationship": "friend",
+  "hideAmounts": true,
+  "summary": { "totalUsd": null, "totalPct": 12.4, "positions": [{ "symbol": "SPYx", "weightPct": 62.1 }] },
+  "asOf": "2026-12-01T15:00:00.000Z" }
+```
+
+Con `hideAmounts:true` los montos van en `null` **y** los campos de monto no existen en el JSON de posiciones (no alcanza con `null`).
+
+## Endpoints
+
+| Método | Ruta | Notas |
+|---|---|---|
+| PATCH | `/api/v1/me/visibility` | `{portfolio:"private"\|"friends"\|"public", hideAmounts:bool}` → 200 con el estado nuevo |
+| POST | `/api/v1/friends/requests` | `{handle}`; repetir devuelve la solicitud vigente (idempotente); tope 20/día → `RATE_LIMITED` |
+| POST | `/api/v1/friends/requests/{id}/accept` | solo el destinatario; 404 uniforme |
+| POST | `/api/v1/friends/requests/{id}/decline` | ídem |
+| DELETE | `/api/v1/friends/{userId}` | rompe amistad o bloquea/bloqueo |
+| GET | `/api/v1/users/{handle}` | perfil; 404 si no existe, está bloqueado o es privado y no sos amigo |
+| GET | `/api/v1/users/{handle}/portfolio` | vista separada según la matriz |
+| POST / DELETE | `/api/v1/follows/{handle}` | seguir requiere perfil público |
+| POST | `/api/v1/copy` | `{leaderHandle, capUsd}`; `capUsd <= USER_DAILY_LIMIT_USD` |
+| DELETE | `/api/v1/copy/{leaderHandle}` | cancela; las propuestas pendientes se liberan |
+| GET | `/api/v1/copy/proposals` | cola del seguidor con `{id, leaderHandle, symbol, side, amountUsd, expiresAt, state}` |
+
+## Copy: reserva, consumo y liberación
+
+Cada operación del líder (paper) emite, para cada seguidor activo, una propuesta:
+
+- La propuesta **reserva** cupo en el contador compartido (spec 13) por `min(amountUsd del líder escalado al capUsd del seguidor, capUsd)`.
+- Pasa a **consumido** cuando el seguidor la confirma y la operación queda `executed`.
+- Se **libera** si el seguidor la rechaza, si vence (`GATE_TTL_MS`), si la suscripción se cancela o si el movimiento paper no llega a ejecutarse. Recibir depósitos y usar faucet no modifican el cupo.
+- Una propuesta **nunca** se ejecuta sola: sin `confirm` del seguidor, vence y libera.
+- Si el cupo no alcanza al momento de emitir, la propuesta no se crea y el seguidor recibe el evento `copy_proposal_skipped` con `reason:"limit"` (no bloquea al líder).
+
+## Errores nuevos
+
+`PROFILE_NOT_FOUND` 404 (idéntico para inexistente, privado o bloqueado) · `FOLLOW_REQUIRES_PUBLIC` 409 · `COPY_CAP_EXCEEDED` 422 · `COPY_NOT_ACTIVE` 404 · `LIMIT_EXCEEDED` 422 (con `notice`).
+
+## Modelo de datos (migración `0008_social.sql`)
+
+`profiles(user_id PK, handle_normalized UNIQUE, display_name, visibility TEXT DEFAULT 'private', hide_amounts INT DEFAULT 1, updated_at)` · `friend_edges(id, user_a, user_b, state, created_at)` con `CHECK(user_a < user_b)` · `blocks(user_id, blocked_user_id)` · `follows(follower_id, leader_id, created_at)` · `copy_subscriptions(id, follower_id, leader_id, cap_usd DOUBLE PRECISION, state, created_at)` · `copy_proposals(id, subscription_id, leader_confirmation_id, follower_confirmation_id, reserved_usd DOUBLE PRECISION, state, created_at)`.
+
+Aditiva: solo `CREATE TABLE`/`CREATE INDEX`.
+
+## Pruebas
+
+Matriz de acceso dueño / amigo / seguidor-desconocido / anónimo / bloqueado × `private|friends|public` como test de tabla (20 casos). Copy: propuesta que **no** se ejecuta sin `confirm` (test explícito), liberación por rechazo/vencimiento/fallo, tope compartido con transfer y swap, y que la dirección on-chain ajena nunca aparece en ninguna respuesta social.
+
+## Riesgos
+
+| Riesgo | Mitigación |
+|---|---|
+| Fuga de cartera (IDOR, caché, enumeración por handle) | vista separada, default private, 404 uniforme, `cache-control: no-store` en vistas ajenas |
+| Doxxing vía dirección on-chain | la dirección no se publica; el portfolio ajeno es solo símbolo + peso/monto agregado |
+| Manipulación del copy (líder ilíquido) | solo propuestas con confirmación individual, catálogo cerrado de E4, tope por seguidor |
+| Acoso (solicitudes masivas) | tope 20/día, bloqueo, reporte |
+| Regulatorio | todo paper; exposición a terceros requiere revisión legal registrada |

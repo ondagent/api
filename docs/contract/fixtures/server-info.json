@@ -1,0 +1,17 @@
+{
+  "mode": "paper",
+  "network": "devnet",
+  "executionEnabled": false,
+  "usdcMint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+  "flags": {
+    "accountV2": false,
+    "walletEmbedded": false,
+    "transfers": false,
+    "swapsGeneric": false,
+    "social": false
+  },
+  "provisionalLimit": {
+    "dailyUsd": 15,
+    "notice": "límite provisional de USD 15, revisar antes de abrir al público"
+  }
+}
