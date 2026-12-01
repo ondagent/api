@@ -5,9 +5,9 @@ name: govulncheck
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, "staging/devnet"]
   push:
-    branches: [main]
+    branches: [main, "staging/devnet"]
   schedule:
     - cron: "17 6 * * 1"
   workflow_dispatch:
