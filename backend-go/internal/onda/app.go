@@ -264,6 +264,13 @@ func (a *App) Handler() http.Handler {
 		register("DELETE /api/v1/wallets/{id}", a.wrapErr(a.handleUnbindWallet))
 		register("GET /api/v1/wallets/{id}/balances", a.wrapErr(a.handleWalletBalances))
 	}
+	if a.cfg.FeatureTransfers {
+		register("GET /api/v1/wallets/{id}/receive", a.wrapErr(a.handleReceive))
+		register("GET /api/v1/wallets/{id}/deposits", a.wrapErr(a.handleDeposits))
+		register("GET /api/v1/address-book", a.wrapErr(a.handleListAddressBook))
+		register("POST /api/v1/address-book", a.wrapErr(a.handleSaveAddress))
+		register("DELETE /api/v1/address-book/{id}", a.wrapErr(a.handleDeleteAddress))
+	}
 	register("POST /api/v1/quotes", a.wrapErr(a.handleCreateQuoteRoute))
 	register("POST /api/v1/chat/message", a.wrapErr(a.handleChat))
 	register("POST /api/v1/confirmations/{id}/present", a.wrapErr(a.handlePresent))

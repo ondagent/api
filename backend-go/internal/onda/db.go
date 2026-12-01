@@ -327,6 +327,10 @@ func (db *DB) initSchema() error {
 		// E2 wallet binding with proof of possession (migration 0005 on PostgreSQL).
 		`CREATE TABLE IF NOT EXISTS wallet_challenges(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,address TEXT NOT NULL,network TEXT NOT NULL,nonce_hash TEXT UNIQUE NOT NULL,message TEXT NOT NULL,origin TEXT NOT NULL,expires_at TEXT NOT NULL,used_at TEXT,created_at TEXT NOT NULL)`,
 		`CREATE INDEX IF NOT EXISTS wallet_challenges_user ON wallet_challenges(user_id,created_at)`,
+		// E3 receiving: the address book and the deposits already classified
+		// (migration 0006 on PostgreSQL).
+		`CREATE TABLE IF NOT EXISTS address_book(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,address TEXT NOT NULL,label TEXT NOT NULL,network TEXT NOT NULL,created_at TEXT NOT NULL,last_used_at TEXT,UNIQUE(user_id,address,network))`,
+		`CREATE TABLE IF NOT EXISTS deposit_events(id TEXT PRIMARY KEY,wallet_id TEXT NOT NULL,signature TEXT NOT NULL,mint TEXT NOT NULL,amount_atomic TEXT NOT NULL,slot INTEGER,block_time TEXT,seen_at TEXT NOT NULL,UNIQUE(wallet_id,signature,mint))`,
 	}
 	for _, s := range stmts {
 		if _, err := db.Exec(s); err != nil {

@@ -28,7 +28,10 @@ type FixtureUpstream struct {
 	USDCMint    string
 	SendFn      func(signedB64 string) (string, error)
 	TxFn        func(signature string) (JObj, bool)
-	SendCount   int
+	// SignaturesFn answers getSignaturesForAddress for a bound wallet, newest
+	// first, which is what the deposit scan walks.
+	SignaturesFn func(address string) []string
+	SendCount    int
 }
 
 func NewFixtureUpstream() *FixtureUpstream {
@@ -164,6 +167,20 @@ func (f *FixtureUpstream) roundTrip(req *http.Request) (*http.Response, error) {
 				}
 			}
 			return jsonResp(200, O(F("jsonrpc", "2.0"), F("id", id), F("result", nil)))
+		}
+		if method == "getSignaturesForAddress" {
+			params, _ := ObjGet(obj, "params").([]any)
+			address := ""
+			if len(params) > 0 {
+				address, _ = params[0].(string)
+			}
+			out := []any{}
+			if f.SignaturesFn != nil {
+				for i, sig := range f.SignaturesFn(address) {
+					out = append(out, O(F("signature", sig), F("slot", float64(900-i)), F("err", nil)))
+				}
+			}
+			return jsonResp(200, O(F("jsonrpc", "2.0"), F("id", id), F("result", out)))
 		}
 		if method == "getLatestBlockhash" {
 			hash := bytes.Repeat([]byte{1}, 32)
