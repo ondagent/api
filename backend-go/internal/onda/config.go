@@ -2,15 +2,35 @@ package onda
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
 )
 
+// Environment names accepted by ONDA_ENV. Production is the default so an
+// unset variable never relaxes a guard.
+const (
+	envProduction = "production"
+	envStaging    = "staging"
+)
+
+// defaultSessionSecret is the development placeholder. A staging process must
+// never sign sessions with it, so Validate rejects it there.
+const defaultSessionSecret = "dev-only-change-me-at-least-32-chars!!"
+
 type Config struct {
-	Port          int
-	SessionSecret string
-	DatabasePath  string
+	Port int
+	// Env is ONDA_ENV: "production" when unset, "staging" in the devnet
+	// rehearsal environment. Staging is the only value that adds guards.
+	Env string
+	// StagingDBHosts is the allowlist of database hosts a staging process may
+	// use, from ONDA_STAGING_DB_HOSTS (comma separated). Validate requires a
+	// non-empty list in staging, so the production database host is rejected
+	// unless someone explicitly adds it.
+	StagingDBHosts []string
+	SessionSecret  string
+	DatabasePath   string
 	// Backend is DialectSQLite (default) or DialectPostgres. PostgreSQL also
 	// needs DatabaseURL; SQLite keeps using DatabasePath.
 	Backend              string
@@ -106,6 +126,88 @@ func NormalizeBackend(raw string) (string, error) {
 	return "", fmt.Errorf("unsupported ONDA_DB_BACKEND=%q: use sqlite or postgres", raw)
 }
 
+// normalizeEnv maps ONDA_ENV onto the two supported names. An unknown value is
+// returned unchanged so Validate rejects it instead of silently treating a typo
+// as production.
+func normalizeEnv(raw string) string {
+	return strings.ToLower(strings.TrimSpace(raw))
+}
+
+func splitList(raw string) []string {
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		if v := strings.ToLower(strings.TrimSpace(part)); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// Validate enforces the staging invariants at boot. A staging process that could
+// reach mainnet, enable execution, sign sessions with the repository placeholder
+// or open the production database never starts: the alternative is a rehearsal
+// environment that silently spends real money.
+func (c *Config) Validate() error {
+	switch c.Env {
+	case envProduction:
+		return nil
+	case envStaging:
+	default:
+		return fmt.Errorf("unsupported ONDA_ENV=%q: use %s or %s", c.Env, envProduction, envStaging)
+	}
+	if c.ExecutionEnabled {
+		return fmt.Errorf("ONDA_ENV=staging forbids EXECUTION_ENABLED=true")
+	}
+	if c.ExecutionNetwork != networkDevnet {
+		return fmt.Errorf("ONDA_ENV=staging requires EXECUTION_NETWORK=%s (got %q)", networkDevnet, c.ExecutionNetwork)
+	}
+	if c.SessionSecret == defaultSessionSecret || len(c.SessionSecret) < 32 {
+		return fmt.Errorf("ONDA_ENV=staging requires a SESSION_SECRET of at least 32 bytes that is not the development placeholder")
+	}
+	if c.Backend != DialectPostgres {
+		return fmt.Errorf("ONDA_ENV=staging requires ONDA_DB_BACKEND=postgres")
+	}
+	host, err := databaseHost(c.DatabaseURL)
+	if err != nil {
+		return fmt.Errorf("ONDA_ENV=staging: %v", err)
+	}
+	if len(c.StagingDBHosts) == 0 {
+		return fmt.Errorf("ONDA_ENV=staging requires ONDA_STAGING_DB_HOSTS (the staging database host allowlist)")
+	}
+	allowed := false
+	for _, h := range c.StagingDBHosts {
+		if h == host {
+			allowed = true
+			break
+		}
+	}
+	if !allowed {
+		return fmt.Errorf("ONDA_ENV=staging refuses DATABASE_URL host %q: not in ONDA_STAGING_DB_HOSTS", host)
+	}
+	if strings.Contains(strings.ToLower(c.RPCURL), "mainnet") {
+		return fmt.Errorf("ONDA_ENV=staging refuses a mainnet SOLANA_RPC_URL")
+	}
+	if !strings.Contains(strings.ToLower(c.WalletDevnetRPCURL), "devnet") {
+		return fmt.Errorf("ONDA_ENV=staging requires WALLET_DEVNET_RPC_URL to point at devnet (got %q)", c.WalletDevnetRPCURL)
+	}
+	return nil
+}
+
+func databaseHost(raw string) (string, error) {
+	if strings.TrimSpace(raw) == "" {
+		return "", fmt.Errorf("DATABASE_URL is empty")
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", fmt.Errorf("DATABASE_URL is not a URL: %v", err)
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "" {
+		return "", fmt.Errorf("DATABASE_URL has no host")
+	}
+	return host, nil
+}
+
 func DefaultConfig() *Config {
 	backend, err := NormalizeBackend(envOr("ONDA_DB_BACKEND", ""))
 	if err != nil {
@@ -114,7 +216,9 @@ func DefaultConfig() *Config {
 	}
 	return &Config{
 		Port:                 int(numEnv("PORT", 3001)),
-		SessionSecret:        envOr("SESSION_SECRET", "dev-only-change-me-at-least-32-chars!!"),
+		Env:                  normalizeEnv(envOr("ONDA_ENV", envProduction)),
+		StagingDBHosts:       splitList(envOr("ONDA_STAGING_DB_HOSTS", "")),
+		SessionSecret:        envOr("SESSION_SECRET", defaultSessionSecret),
 		DatabasePath:         envOr("DATABASE_PATH", "./data/app.sqlite"),
 		Backend:              backend,
 		DatabaseURL:          envOr("DATABASE_URL", ""),

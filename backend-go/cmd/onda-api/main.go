@@ -10,6 +10,9 @@ import (
 
 func main() {
 	cfg := onda.DefaultConfig()
+	if err := cfg.Validate(); err != nil {
+		log.Fatalf("config rejected: %v", err)
+	}
 	// `onda-api migrate` applies the versioned schema migrations and exits.
 	// Serving never migrates: two replicas would race, so a boot that finds an
 	// unexpected schema version fails closed and says to run this.

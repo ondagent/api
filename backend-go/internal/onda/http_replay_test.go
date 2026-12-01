@@ -54,6 +54,9 @@ var (
 // the baseline recorded must still match exactly, and signed_execution_test.go
 // asserts the values of what was added.
 var additiveShadowSteps = map[string]bool{
+	// v0.15: /health publishes env and network so a staging deploy can prove it
+	// is not production; the recorded baseline keeps its original fields.
+	"health":                               true,
 	"assets: list (public)":                true,
 	"assets: SPYx":                         true,
 	"assets: AAPLx":                        true,
