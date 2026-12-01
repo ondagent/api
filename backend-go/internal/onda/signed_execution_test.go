@@ -502,3 +502,30 @@ func TestRealQuoteRefusesDevnetAndSponsoredFees(t *testing.T) {
 	}
 	_ = fx
 }
+
+// TestPolicyUnavailableFailsTheConfirmation: when the policy cannot read the
+// cluster it needs, the swap never reaches the user and the confirmation is
+// closed instead of sitting in `confirmed` with nothing to sign.
+func TestPolicyUnavailableFailsTheConfirmation(t *testing.T) {
+	h := newRealHarness(t, "nosim@test.dev")
+	h.fx.AccountOwnerFn = func(string) (string, bool) { return "", false }
+
+	confID, _ := h.quote(t, "10")
+	mustDo(t, h.srv, "POST", "/api/v1/confirmations/"+confID+"/present", "", h.user.headers())
+	st, body := doJSON(t, h.srv, "POST", "/api/v1/confirmations/"+confID+"/confirm", "", h.user.headers())
+	if st != 503 {
+		t.Fatalf("confirm status %d, want 503 (%s)", st, body)
+	}
+	parsed := mustParse(t, body)
+	errObj, _ := ObjGet(parsed, "error").(JObj)
+	if strField(errObj, "code") != "POLICY_UNAVAILABLE" {
+		t.Fatalf("error code %q (%s)", strField(errObj, "code"), body)
+	}
+	got := mustParse(t, mustDo(t, h.srv, "GET", "/api/v1/confirmations/"+confID, "", h.user.headers()))
+	if strField(got, "status") != "failed" {
+		t.Fatalf("confirmation status %q, want failed", strField(got, "status"))
+	}
+	if h.fx.SendCount != 0 {
+		t.Fatalf("sent %d transactions, want none", h.fx.SendCount)
+	}
+}

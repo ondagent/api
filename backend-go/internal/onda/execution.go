@@ -126,6 +126,9 @@ func (a *App) prepareSigning(c *Row) (JObj, error) {
 	}
 	policy, err := a.evaluatePolicy(txB64, address, q.Str("min_out_atomic"))
 	if err != nil {
+		// A policy that cannot run is a failure, not a wait: the confirmation is
+		// closed so a retry never answers "confirmed" with nothing to sign.
+		_ = a.failReal(c, "", "POLICY_UNAVAILABLE", errMsg(err))
 		return nil, err
 	}
 	a.recordPolicy(q.Str("id"), policy)

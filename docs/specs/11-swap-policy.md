@@ -57,7 +57,7 @@ Reglas, cada una con al menos un test negativo:
 5. **minOut vinculante**: se lee el saldo previo (`getTokenAccountBalance`) y se compara con el posterior que devuelve la simulación: el origen tiene que bajar (`input_did_not_decrease`) y el destino subir hasta al menos `minOut` (`output_did_not_increase`, `min_out_not_met`).
 6. **Veredicto publicado**: `GET /api/v1/confirmations/{id}` agrega `policy: { verdict:"ok"|"violation", programs:[…], balanceDeltas:[…], reasons:[…], simulatedAt }` para que la UI muestre los efectos antes de firmar.
 
-Códigos: `TX_POLICY_VIOLATION` (la confirmation falla con `error_code` y el detalle en la auditoría, sin enviar nada), `POLICY_UNAVAILABLE` 503 (no se pudo simular: **no** se degrada a "permitir sin simular" ni "permitir sin verificarse").
+Códigos: `TX_POLICY_VIOLATION` (la confirmation falla con `error_code` y el detalle en la auditoría, sin enviar nada), `POLICY_UNAVAILABLE` 503 (no se pudo leer la transacción, las cuentas o el cluster: **no** se degrada a "permitir sin simular" ni "permitir sin verificarse", y la confirmation se cierra como fallida para que un reintento no conteste `confirmed` sin nada que firmar).
 
 ## Compra y venta
 
@@ -100,4 +100,5 @@ Más: catálogo versionado (mismo `catalogVersion` ⇒ mismo contenido), resoluc
 | Token falso (mint spoofing) | catálogo por mint exacto, sin búsqueda por símbolo |
 | Price impact alto | umbral existente del 3 % en `CreateQuote` |
 | MEV/slippage | `SLIPPAGE_BPS` configurable por ambiente |
+| Salida en SOL (envuelve a WSOL en una cuenta del usuario) | hoy tocaría tres cuentas del usuario y la política la rechaza; la venta real sigue en `REAL_SELL_UNSUPPORTED`, y habilitarla exige reconocer el ATA de WSOL |
 | Degradar a "sin política" | `POLICY_UNAVAILABLE` es falla cerrada, nunca permiso |
