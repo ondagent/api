@@ -1,5 +1,5 @@
 {
-  "apiVersion": "0.15.0",
+  "apiVersion": "0.16.0",
   "mcpContractVersion": "1.0.0",
   "routes": [
     {
@@ -524,6 +524,7 @@
       "method": "POST",
       "path": "/api/v1/wallets/connected",
       "auth": "session",
+      "flag": "FEATURE_WALLET_EMBEDDED",
       "stability": "stable",
       "implemented": true
     },
@@ -532,32 +533,30 @@
       "path": "/api/v1/wallets/connected/challenge",
       "auth": "session",
       "flag": "FEATURE_WALLET_EMBEDDED",
-      "stability": "unstable",
-      "implemented": false,
-      "stage": "E2"
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "DELETE",
       "path": "/api/v1/wallets/{id}",
       "auth": "session",
       "flag": "FEATURE_WALLET_EMBEDDED",
-      "stability": "unstable",
-      "implemented": false,
-      "stage": "E2"
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "GET",
       "path": "/api/v1/wallets/{id}/balances",
       "auth": "session",
       "flag": "FEATURE_WALLET_EMBEDDED",
-      "stability": "unstable",
-      "implemented": false,
-      "stage": "E2"
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "POST",
       "path": "/api/v1/wallets/{id}/deposit",
       "auth": "session",
+      "flag": "FEATURE_WALLET_EMBEDDED",
       "stability": "stable",
       "implemented": true
     },

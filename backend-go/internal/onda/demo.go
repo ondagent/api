@@ -48,7 +48,7 @@ func (a *App) CreateDemoUser() (*DemoUser, error) {
 		return nil, err
 	}
 	_, _ = a.db.Exec("INSERT INTO demo_users VALUES(?,?,?)", userID, expires, now)
-	_, _ = a.db.Exec("INSERT INTO wallets VALUES(?,?,?,?,?,?)", walletID, userID, "paper-ledger", "paper", nil, now)
+	_, _ = a.db.Exec("INSERT INTO wallets(id,user_id,provider,mode,solana_address,created_at) VALUES(?,?,?,?,?,?)", walletID, userID, "paper-ledger", "paper", nil, now)
 	_, _ = a.db.Exec("INSERT INTO paper_ledger VALUES(?,?,?,?,?,?,?,?,?,?,?)",
 		ID(), userID, walletID, "paper_faucet", "USDC", USDC.Mint, ToAtomicUsd(a.cfg.DemoFundsUSD), a.cfg.DemoFundsUSD, nil, "paper_faucet", now)
 	AppendAudit(a.db, nil, &userID, "demo_session_created", O(

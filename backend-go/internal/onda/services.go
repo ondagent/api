@@ -96,7 +96,7 @@ func createPaperWallet(app *App, userID string) *Row {
 	)
 	_ = w
 	idv := ID()
-	_, _ = app.db.Exec("INSERT INTO wallets VALUES(?,?,?,?,?,?)", idv, userID, "paper-ledger", "paper", nil, NowIso())
+	_, _ = app.db.Exec("INSERT INTO wallets(id,user_id,provider,mode,solana_address,created_at) VALUES(?,?,?,?,?,?)", idv, userID, "paper-ledger", "paper", nil, NowIso())
 	return app.db.GetRow("SELECT * FROM wallets WHERE id=?", idv)
 }
 

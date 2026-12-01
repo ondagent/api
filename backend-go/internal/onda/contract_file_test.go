@@ -50,6 +50,8 @@ func contractFlag(method, path string) string {
 		strings.HasPrefix(path, "/api/v1/settings/sessions"),
 		path == "/api/v1/me" && method != "GET":
 		return "FEATURE_ACCOUNT_V2"
+	case strings.HasPrefix(path, "/api/v1/wallets/"):
+		return "FEATURE_WALLET_EMBEDDED"
 	case strings.HasPrefix(path, "/mcp"):
 		return "MCP_ENABLED"
 	case strings.HasPrefix(path, "/oauth"), strings.HasPrefix(path, "/.well-known"):
@@ -72,13 +74,9 @@ func contractFlag(method, path string) string {
 var plannedRoutes = []contractRoute{
 	// E1 (accounts and the provisional limit) is served: its routes moved from
 	// this table into the router, so they publish as stable below.
-	// E2 - non-custodial wallet binding with proof of possession (spec 13).
-	// POST /api/v1/wallets/connected is already served (declarative bind); E2
-	// reshapes it to require a proof of possession in place, so it is a planned
-	// breaking change of a stable route and stays out of this table.
-	{Method: "POST", Path: "/api/v1/wallets/connected/challenge", Auth: "session", Stability: "unstable", Stage: "E2", Flag: "FEATURE_WALLET_EMBEDDED"},
-	{Method: "DELETE", Path: "/api/v1/wallets/{id}", Auth: "session", Stability: "unstable", Stage: "E2", Flag: "FEATURE_WALLET_EMBEDDED"},
-	{Method: "GET", Path: "/api/v1/wallets/{id}/balances", Auth: "session", Stability: "unstable", Stage: "E2", Flag: "FEATURE_WALLET_EMBEDDED"},
+	// E2 (wallet binding with proof of possession) is served: its routes moved
+	// into the router and POST /api/v1/wallets/connected now requires the proof,
+	// so the reshape is published as a breaking change of a stable route.
 	// E3 - receive and transfer (spec 10).
 	{Method: "POST", Path: "/api/v1/transfers", Auth: "session", Stability: "unstable", Stage: "E3", Flag: "FEATURE_TRANSFERS"},
 	{Method: "GET", Path: "/api/v1/transfers/{id}", Auth: "session", Stability: "unstable", Stage: "E3", Flag: "FEATURE_TRANSFERS"},
@@ -116,6 +114,7 @@ func buildContract(t *testing.T) []byte {
 		cfg.DemoModeEnabled = true
 		cfg.PaperPlanEnabled = true
 		cfg.FeatureAccountV2 = true
+		cfg.FeatureWalletEmbedded = true
 		cfg.PublicBaseURL = "http://onda.test"
 	})
 	if err != nil {

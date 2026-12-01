@@ -26,7 +26,7 @@ import (
 // two replicas never race to alter the same schema.
 
 // ExpectedPostgresSchemaVersion is the migration the binary was built for.
-const ExpectedPostgresSchemaVersion = "0004_account"
+const ExpectedPostgresSchemaVersion = "0005_wallet_binding"
 
 //go:embed migrations/postgres/*.sql
 var pgMigrationsFS embed.FS
@@ -40,7 +40,7 @@ var requiredPostgresTables = []string{
 	"paper_ledger", "one_pending_per_user", "audit_log", "mcp_tokens", "oauth_clients",
 	"oauth_grants", "oauth_codes", "oauth_tokens", "demo_users",
 	"paper_plan_revisions", "paper_plan_proposals", "paper_plan_requests", "paper_plan_offers",
-	"auth_tokens", "login_attempts", "daily_limit_usage",
+	"auth_tokens", "login_attempts", "daily_limit_usage", "wallet_challenges",
 }
 
 // OpenPg opens the shared PostgreSQL backend. It pings, optionally migrates,

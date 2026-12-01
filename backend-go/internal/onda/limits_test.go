@@ -228,7 +228,7 @@ func createUserForTest(t *testing.T, app *App, email string) string {
 func createPaperWalletForTest(t *testing.T, app *App, userID string) string {
 	t.Helper()
 	id := ID()
-	if _, err := app.db.Exec("INSERT INTO wallets VALUES(?,?,?,?,?,?)", id, userID, "paper-ledger", "paper", nil, NowIso()); err != nil {
+	if _, err := app.db.Exec("INSERT INTO wallets(id,user_id,provider,mode,solana_address,created_at) VALUES(?,?,?,?,?,?)", id, userID, "paper-ledger", "paper", nil, NowIso()); err != nil {
 		t.Fatal(err)
 	}
 	return id
