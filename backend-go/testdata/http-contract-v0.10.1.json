@@ -837,7 +837,7 @@
             "tokens": [],
             "mode": "real"
           },
-          "label": "Modo demo paper — precios reales, ejecución simulada"
+          "label": "Modo demo paper — precios de referencia simulados, ejecución simulada"
         },
         "cookies": []
       }
@@ -959,7 +959,7 @@
               "tokens": [],
               "mode": "real"
             },
-            "label": "Modo demo paper — precios reales, ejecución simulada"
+            "label": "Modo demo paper — precios de referencia simulados, ejecución simulada"
           },
           "mode": "paper"
         },
@@ -1377,7 +1377,7 @@
             "tokens": [],
             "mode": "real"
           },
-          "label": "Modo demo paper — precios reales, ejecución simulada"
+          "label": "Modo demo paper — precios de referencia simulados, ejecución simulada"
         },
         "cookies": []
       }
@@ -1974,7 +1974,7 @@
               "title": "Onda — Tu agente inversor",
               "version": "1.0.0"
             },
-            "instructions": "Onda opera solo SPYx, AAPLx y NVDAx desde USDC. Toda operación requiere firma del usuario en la web de Onda (slide-to-sign); un sí en este chat no firma nada. Hoy mode es \"paper\": precios reales de Jupiter, acreditación simulada, sin transacciones on-chain. Usá onda_list_assets para resolver el activo, onda_get_portfolio para saldos y onda_quote_swap + onda_propose_trade para preparar una compra que el usuario firma en Onda."
+            "instructions": "Onda opera solo SPYx, AAPLx y NVDAx desde USDC. Toda operación requiere firma del usuario en la web de Onda (slide-to-sign); un sí en este chat no firma nada. Hoy mode es \"paper\": precios de referencia simulados (no datos de mercado), acreditación simulada, sin transacciones on-chain. Usá onda_list_assets para resolver el activo, onda_get_portfolio para saldos y onda_quote_swap + onda_propose_trade para preparar una compra que el usuario firma en Onda."
           },
           "jsonrpc": "2.0",
           "id": 0
@@ -2260,7 +2260,7 @@
             "content": [
               {
                 "type": "text",
-                "text": "{\"mode\":\"paper\",\"walletAddress\":\"DbjQkyag5Fnb8tbWe2BFWFAXmYrn6qAWDqk5Uqv2pCcu\",\"paperWalletId\":\"<id>\",\"usdc\":{\"amount\":90,\"amountAtomic\":\"90000000\",\"mode\":\"paper\"},\"positions\":[{\"symbol\":\"SPYx\",\"amount\":0.09866666,\"amountAtomic\":\"9866666\",\"usdValue\":9.989999325000001,\"priceUsd\":101.25,\"mode\":\"paper\"}],\"totalUsd\":99.989999325,\"real\":{\"walletAddress\":\"DbjQkyag5Fnb8tbWe2BFWFAXmYrn6qAWDqk5Uqv2pCcu\",\"sol\":1.5,\"tokens\":[],\"mode\":\"real\"},\"label\":\"Modo demo paper — precios reales, ejecución simulada\"}"
+                "text": "{\"mode\":\"paper\",\"walletAddress\":\"DbjQkyag5Fnb8tbWe2BFWFAXmYrn6qAWDqk5Uqv2pCcu\",\"paperWalletId\":\"<id>\",\"usdc\":{\"amount\":90,\"amountAtomic\":\"90000000\",\"mode\":\"paper\"},\"positions\":[{\"symbol\":\"SPYx\",\"amount\":0.09866666,\"amountAtomic\":\"9866666\",\"usdValue\":9.989999325000001,\"priceUsd\":101.25,\"mode\":\"paper\"}],\"totalUsd\":99.989999325,\"real\":{\"walletAddress\":\"DbjQkyag5Fnb8tbWe2BFWFAXmYrn6qAWDqk5Uqv2pCcu\",\"sol\":1.5,\"tokens\":[],\"mode\":\"real\"},\"label\":\"Modo demo paper — precios de referencia simulados, ejecución simulada\"}"
               }
             ],
             "structuredContent": {
@@ -2289,7 +2289,7 @@
                 "tokens": [],
                 "mode": "real"
               },
-              "label": "Modo demo paper — precios reales, ejecución simulada"
+              "label": "Modo demo paper — precios de referencia simulados, ejecución simulada"
             }
           },
           "jsonrpc": "2.0",
