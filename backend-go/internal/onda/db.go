@@ -341,6 +341,17 @@ func (db *DB) initSchema() error {
 		// PostgreSQL).
 		`CREATE TABLE IF NOT EXISTS asset_catalog(version TEXT NOT NULL,mint TEXT NOT NULL,symbol TEXT NOT NULL,decimals INTEGER NOT NULL,tradable INTEGER NOT NULL,sellable INTEGER NOT NULL,source TEXT NOT NULL,PRIMARY KEY(version,mint))`,
 		`CREATE TABLE IF NOT EXISTS quote_policy(quote_id TEXT PRIMARY KEY,verdict TEXT NOT NULL,reasons TEXT NOT NULL,programs TEXT NOT NULL,deltas TEXT NOT NULL,simulated_at TEXT NOT NULL)`,
+		// E5 social paper (migration 0009 on PostgreSQL): a profile per user, the
+		// friend graph, blocks, one-way follows and the copy subscriptions with
+		// the proposals a leader generates for each follower.
+		`CREATE TABLE IF NOT EXISTS profiles(user_id TEXT PRIMARY KEY,handle_normalized TEXT NOT NULL UNIQUE,display_name TEXT NOT NULL,visibility TEXT NOT NULL DEFAULT 'private',hide_amounts INTEGER NOT NULL DEFAULT 1,updated_at TEXT NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS friend_edges(id TEXT PRIMARY KEY,user_a TEXT NOT NULL,user_b TEXT NOT NULL,state TEXT NOT NULL,requested_by TEXT NOT NULL,created_at TEXT NOT NULL,CHECK(user_a < user_b))`,
+		`CREATE INDEX IF NOT EXISTS friend_edges_user_a ON friend_edges(user_a)`,
+		`CREATE INDEX IF NOT EXISTS friend_edges_user_b ON friend_edges(user_b)`,
+		`CREATE TABLE IF NOT EXISTS follows(follower_id TEXT NOT NULL,leader_id TEXT NOT NULL,created_at TEXT NOT NULL,PRIMARY KEY(follower_id,leader_id))`,
+		`CREATE TABLE IF NOT EXISTS copy_subscriptions(id TEXT PRIMARY KEY,follower_id TEXT NOT NULL,leader_id TEXT NOT NULL,cap_usd REAL NOT NULL,state TEXT NOT NULL,created_at TEXT NOT NULL,UNIQUE(follower_id,leader_id))`,
+		`CREATE TABLE IF NOT EXISTS copy_proposals(id TEXT PRIMARY KEY,subscription_id TEXT NOT NULL,leader_confirmation_id TEXT,follower_confirmation_id TEXT,reserved_usd REAL NOT NULL,state TEXT NOT NULL,created_at TEXT NOT NULL,expires_at TEXT)`,
+		`CREATE INDEX IF NOT EXISTS copy_proposals_subscription ON copy_proposals(subscription_id)`,
 	}
 	for _, s := range stmts {
 		if _, err := db.Exec(s); err != nil {

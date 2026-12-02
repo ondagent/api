@@ -70,15 +70,19 @@ Cada operación del líder (paper) emite, para cada seguidor activo, una propues
 
 `PROFILE_NOT_FOUND` 404 (idéntico para inexistente, privado o bloqueado) · `FOLLOW_REQUIRES_PUBLIC` 409 · `COPY_CAP_EXCEEDED` 422 · `COPY_NOT_ACTIVE` 404 · `LIMIT_EXCEEDED` 422 (con `notice`).
 
-## Modelo de datos (migración `0008_social.sql`)
+## Modelo de datos (migración `0009_social.sql`)
 
-`profiles(user_id PK, handle_normalized UNIQUE, display_name, visibility TEXT DEFAULT 'private', hide_amounts INT DEFAULT 1, updated_at)` · `friend_edges(id, user_a, user_b, state, created_at)` con `CHECK(user_a < user_b)` · `blocks(user_id, blocked_user_id)` · `follows(follower_id, leader_id, created_at)` · `copy_subscriptions(id, follower_id, leader_id, cap_usd DOUBLE PRECISION, state, created_at)` · `copy_proposals(id, subscription_id, leader_confirmation_id, follower_confirmation_id, reserved_usd DOUBLE PRECISION, state, created_at)`.
+`profiles(user_id PK, handle_normalized UNIQUE, display_name, visibility TEXT DEFAULT 'private', hide_amounts INT DEFAULT 1, updated_at)` · `friend_edges(id, user_a, user_b, state, created_at)` con `CHECK(user_a < user_b)` · `follows(follower_id, leader_id, created_at)` · `copy_subscriptions(id, follower_id, leader_id, cap_usd DOUBLE PRECISION, state, created_at)` · `copy_proposals(id, subscription_id, leader_confirmation_id, follower_confirmation_id, reserved_usd DOUBLE PRECISION, state, created_at)`.
 
 Aditiva: solo `CREATE TABLE`/`CREATE INDEX`.
 
 ## Pruebas
 
 Matriz de acceso dueño / amigo / seguidor-desconocido / anónimo / bloqueado × `private|friends|public` como test de tabla (20 casos). Copy: propuesta que **no** se ejecuta sin `confirm` (test explícito), liberación por rechazo/vencimiento/fallo, tope compartido con transfer y swap, y que la dirección on-chain ajena nunca aparece en ninguna respuesta social.
+
+## Estado de la etapa
+
+E5 se entrega en dos incrementos. El primero (este) sirve perfiles, visibilidad, amistades, bloqueo, follows y la vista de cartera ajena, con la matriz de acceso como test y la migración `0009_social` completa. El bloqueo todavía no tiene ruta en el contrato; entra junto con el copy. El segundo incremento sirve `POST/DELETE /api/v1/copy` y la cola de propuestas, que necesita que cada propuesta se convierta en una confirmation paper del seguidor con su quote y su reserva: las tablas `copy_subscriptions` y `copy_proposals` ya existen y quedan sin uso hasta entonces, y por eso el contrato sigue marcando esas rutas como planificadas.
 
 ## Riesgos
 
