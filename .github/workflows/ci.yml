@@ -49,6 +49,9 @@ jobs:
       - name: Check the deploy invariants against every shape of a secret env var
         working-directory: .
         run: bash deploy/test_cd_invariants.sh
+      - name: Check the deploy plan, the freeze barrier and the pinned web SHA
+        working-directory: .
+        run: bash deploy/test_cd_plan.sh
       - name: Render the kind overlay
         working-directory: .
         run: kubectl kustomize deploy/k8s/overlays/kind > /dev/null
