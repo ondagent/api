@@ -199,7 +199,7 @@ func (a *App) copyConfirmation(followerID string, leaderConf *Row, reservedUsd f
 		return "", "", err
 	}
 	conf, err := a.createConfirmation(followerID, wallet.Str("id"), q.Str("id"), "copy", leaderConf.Str("symbol"), leaderConf.Str("side"),
-		O(F("kind", "copy"), F("leaderConfirmationId", leaderConf.Str("id")), F("leaderUserId", leaderConf.Str("user_id"))), "")
+		O(F("kind", "copy"), F("leaderConfirmationId", leaderConf.Str("id")), F("leaderUserId", leaderConf.Str("user_id"))), "", "")
 	if err != nil {
 		return "", "", err
 	}
@@ -234,6 +234,7 @@ func (a *App) afterPaperExecution(executed *Row) {
 	if executed == nil {
 		return
 	}
+	a.reconcileSwapReservations(executed.Str("user_id"))
 	if p := a.db.GetRow("SELECT * FROM copy_proposals WHERE follower_confirmation_id=?", executed.Str("id")); p != nil {
 		a.settleCopyProposal(p.Str("id"), proposalStateConsumed)
 		return

@@ -342,10 +342,14 @@ func (a *App) supersedePending(userID string, exceptID *string) {
 func (a *App) CreateConfirmation(userID, walletID, quoteID, rawIntent, symbol, side string, proposedVia JObj) (*Row, error) {
 	unlock := a.lockPaperTrades()
 	defer unlock()
-	return a.createConfirmation(userID, walletID, quoteID, rawIntent, symbol, side, proposedVia, "")
+	return a.createConfirmation(userID, walletID, quoteID, rawIntent, symbol, side, proposedVia, "", limitKindSwap)
 }
 
-func (a *App) createConfirmation(userID, walletID, quoteID, rawIntent, symbol, side string, proposedVia JObj, requestID string) (*Row, error) {
+// createConfirmation builds the gate card. limitKind is the shared-counter kind
+// this confirmation books while it is alive (a swap books itself, and a copy
+// proposal arrives with its reservation already made), so every way of creating
+// a confirmation decides in one visible place whether it spends the day's cap.
+func (a *App) createConfirmation(userID, walletID, quoteID, rawIntent, symbol, side string, proposedVia JObj, requestID, limitKind string) (*Row, error) {
 	if existing := a.db.GetRow("SELECT * FROM confirmations WHERE quote_id=?", quoteID); existing != nil {
 		if existing.Str("user_id") != userID {
 			return nil, makeErr("QUOTE_NOT_OWNED", "Quote ajena", 404)
@@ -394,6 +398,15 @@ func (a *App) createConfirmation(userID, walletID, quoteID, rawIntent, symbol, s
 	}
 	cID := ID()
 	created := NowIso()
+	booked := 0.0
+	if limitKind != "" {
+		booked = quoteLimitUSD(q)
+		if booked > 0 {
+			if err := a.reserveLimit(userID, limitKind, cID, booked); err != nil {
+				return nil, err
+			}
+		}
+	}
 	var prev string
 	if last := a.db.GetRow("SELECT record_hash FROM confirmations ORDER BY rowid DESC LIMIT 1"); last != nil {
 		prev = last.Str("record_hash")
@@ -446,12 +459,15 @@ func (a *App) createConfirmation(userID, walletID, quoteID, rawIntent, symbol, s
 		q.Int("slippage_bps"), q.Num("price_impact_pct"), nil, prev, rec, nil, created,
 		nil, nil, nil, nil, nil, pv)
 	if err != nil {
+		a.releaseSwapBooking(cID, booked)
 		return nil, err
 	}
 	if _, err := exec("UPDATE quotes SET consumed_at=? WHERE id=?", created, quoteID); err != nil {
+		a.releaseSwapBooking(cID, booked)
 		return nil, err
 	}
 	if err := commit(); err != nil {
+		a.releaseSwapBooking(cID, booked)
 		return nil, err
 	}
 	if superseded != nil {
@@ -462,6 +478,9 @@ func (a *App) createConfirmation(userID, walletID, quoteID, rawIntent, symbol, s
 	payload := O(F("quoteId", quoteID), F("symbol", symbol), F("side", side))
 	if proposedVia != nil {
 		payload = append(payload, F("proposedVia", proposedVia))
+	}
+	if limitKind != "" {
+		a.reconcileSwapReservations(userID)
 	}
 	AppendAudit(a.db, &cID, &userID, "created", payload)
 	row := a.db.GetRow("SELECT * FROM confirmations WHERE id=?", cID)

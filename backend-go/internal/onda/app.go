@@ -132,6 +132,7 @@ func (a *App) startSweepers() {
 			defer func() { _ = recover() }()
 			a.ExpireStaleConfirmations(0)
 			a.expireCopyProposals(NowMs())
+			a.reconcileSwapReservations("")
 		}()
 	})
 	var stop3 func()
@@ -1290,7 +1291,7 @@ func (a *App) handleChat(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	conf, err := a.createConfirmation(ctx.userID, walletID, quote.Str("id"), text, intent.Symbol, intent.Kind, nil, requestID)
+	conf, err := a.createConfirmation(ctx.userID, walletID, quote.Str("id"), text, intent.Symbol, intent.Kind, nil, requestID, limitKindSwap)
 	if err != nil {
 		return err
 	}
@@ -1641,6 +1642,7 @@ func (a *App) handleReject(w http.ResponseWriter, r *http.Request) error {
 	}
 	a.db.Run("UPDATE confirmations SET status='rejected', decided_at=?, decided_by=? WHERE id=?", NowIso(), ctx.userID, c.Str("id"))
 	a.releaseCopyProposalsFor(c.Str("id"), "rejected")
+	a.reconcileSwapReservations(ctx.userID)
 	AppendAudit(a.db, strPtr(c.Str("id")), &ctx.userID, "rejected", O(F("decidedBy", ctx.userID)))
 	a.hub.Confirmation(ctx.userID, a.db.GetRow("SELECT * FROM confirmations WHERE id=?", c.Str("id")))
 	writeJSON(w, 200, O(
