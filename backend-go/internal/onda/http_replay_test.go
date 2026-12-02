@@ -275,6 +275,11 @@ func TestHTTPContractReplay(t *testing.T) {
 		cfg.PublicBaseURL = "http://onda.test"
 		cfg.RPCURL = "https://rpc.onda.test"
 		cfg.RPCFallback = "https://rpc.onda.test"
+		// The v0.10.1 transcript was recorded before the provisional daily cap
+		// existed and spends more than USD 15 in one session, so it is replayed
+		// with a cap out of the way: this harness pins wire parity, and the cap
+		// has its own tests (limits_test.go, ber36_test.go).
+		cfg.DailyLimitUSD = 1000
 	})
 	if err != nil {
 		t.Fatalf("start app: %v", err)
