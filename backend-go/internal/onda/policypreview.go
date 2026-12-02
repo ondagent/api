@@ -18,8 +18,12 @@ import (
 // the deployment stays on devnet, where Jupiter has no market to quote.
 
 const (
-	policyPreviewPerMinute = 10
-	policyPreviewNotice    = "Vista previa de política: no se creó ninguna propuesta, no se firmó ni se envió nada."
+	// A preview costs one Jupiter quote and one cluster simulation, per call.
+	// The per-user limit keeps one account honest; the global one keeps a crowd
+	// of fresh accounts from spending the deployment's upstream quota.
+	policyPreviewPerMinute       = 10
+	policyPreviewGlobalPerMinute = 120
+	policyPreviewNotice          = "Vista previa de política: no se creó ninguna propuesta, no se firmó ni se envió nada."
 )
 
 // policyPreviewConfig points a copy of the deployment config at the preview
@@ -74,6 +78,9 @@ func (a *App) handlePolicyPreview(w http.ResponseWriter, r *http.Request) error 
 	}
 	address := wallet.Str("solana_address")
 	if err := a.rateLimit("policy-preview:"+ctx.userID, policyPreviewPerMinute, 60000); err != nil {
+		return err
+	}
+	if err := a.rateLimit("policy-preview:global", policyPreviewGlobalPerMinute, 60000); err != nil {
 		return err
 	}
 	cfg, err := a.policyPreviewConfig()
