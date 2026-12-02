@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -26,7 +27,7 @@ import (
 // two replicas never race to alter the same schema.
 
 // ExpectedPostgresSchemaVersion is the migration the binary was built for.
-const ExpectedPostgresSchemaVersion = "0003_execution_invariants"
+const ExpectedPostgresSchemaVersion = "0013_grants_quote_policy"
 
 //go:embed migrations/postgres/*.sql
 var pgMigrationsFS embed.FS
@@ -40,6 +41,9 @@ var requiredPostgresTables = []string{
 	"paper_ledger", "one_pending_per_user", "audit_log", "mcp_tokens", "oauth_clients",
 	"oauth_grants", "oauth_codes", "oauth_tokens", "demo_users",
 	"paper_plan_revisions", "paper_plan_proposals", "paper_plan_requests", "paper_plan_offers",
+	"auth_tokens", "login_attempts", "daily_limit_usage", "wallet_challenges",
+	"address_book", "deposit_events", "transfers", "asset_catalog", "quote_policy",
+	"one_owner_per_wallet_address",
 }
 
 // OpenPg opens the shared PostgreSQL backend. It pings, optionally migrates,
@@ -78,6 +82,9 @@ func openPgPool(dsn string, cfg *Config) (*DB, error) {
 	}
 	sqldb, err := sql.Open("pgx", dsn)
 	if err != nil {
+		if cfg.Env == envStaging {
+			return nil, errors.New("staging postgres config rejected")
+		}
 		return nil, err
 	}
 	maxOpen := cfg.PGMaxOpenConns
@@ -91,6 +98,9 @@ func openPgPool(dsn string, cfg *Config) (*DB, error) {
 	}
 	if err := sqldb.Ping(); err != nil {
 		_ = sqldb.Close()
+		if cfg.Env == envStaging {
+			return nil, errors.New("staging postgres unreachable")
+		}
 		return nil, fmt.Errorf("postgres unreachable: %w", err)
 	}
 	fmt.Printf("[db] postgres backend connected (max open conns %d)\n", maxOpen)
@@ -124,7 +134,7 @@ func (db *DB) VerifyPostgresSchema() error {
 	}
 	var missing []string
 	for _, t := range requiredPostgresTables {
-		if t == "one_pending_per_user" {
+		if strings.HasPrefix(t, "one_") {
 			var n int
 			if err := db.DB.QueryRow("SELECT COUNT(*) FROM pg_indexes WHERE schemaname=current_schema() AND indexname=$1", t).Scan(&n); err != nil {
 				return err
@@ -176,7 +186,9 @@ func ApplyPostgresMigrations(db *DB) ([]string, error) {
 	}
 	names := make([]string, 0, len(entries))
 	for _, e := range entries {
-		if !e.IsDir() && strings.HasSuffix(e.Name(), ".sql") {
+		// A .down.sql file is the documented revert of its migration, not a
+		// migration: the runner must never apply it on the way up.
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".sql") && !strings.HasSuffix(e.Name(), ".down.sql") {
 			names = append(names, e.Name())
 		}
 	}
@@ -210,6 +222,16 @@ func ApplyPostgresMigrations(db *DB) ([]string, error) {
 			_ = tx.Rollback()
 			return applied, err
 		}
+		// 0012_grants needs to know which role serves the application. It reads
+		// it back with current_setting, and SET LOCAL keeps it inside this
+		// transaction so the pool's other connections never see it and the
+		// migration's checksum stays independent of the environment.
+		if role := strings.TrimSpace(db.cfgAppRole()); isPgIdentifier(role) {
+			if _, err := tx.Exec("SET LOCAL onda.app_role = '" + role + "'"); err != nil {
+				_ = tx.Rollback()
+				return applied, err
+			}
+		}
 		for _, stmt := range splitSQLStatements(string(body)) {
 			if _, err := tx.Exec(stmt); err != nil {
 				_ = tx.Rollback()
@@ -228,15 +250,41 @@ func ApplyPostgresMigrations(db *DB) ([]string, error) {
 	return applied, nil
 }
 
+// cfgAppRole is the runtime role migration 0012_grants gives privileges to.
+func (db *DB) cfgAppRole() string {
+	if db.cfg != nil && strings.TrimSpace(db.cfg.AppRole) != "" {
+		return strings.TrimSpace(db.cfg.AppRole)
+	}
+	return "onda_app"
+}
+
+var pgIdentifierRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// isPgIdentifier keeps a role name safe to inline in SET LOCAL; anything else is
+// skipped, and the migration falls back to its own default.
+func isPgIdentifier(s string) bool { return pgIdentifierRe.MatchString(s) }
+
 // splitSQLStatements splits a migration file on top-level semicolons so each
-// statement can run through the extended protocol individually. Line comments
-// and single-quoted literals are respected.
+// statement can run through the extended protocol individually. Line comments,
+// single-quoted literals and dollar-quoted bodies ($$ or $tag$) are respected,
+// so a DO block with its own semicolons stays one statement.
 func splitSQLStatements(body string) []string {
 	var out []string
 	var cur strings.Builder
 	inStr := false
+	dollarTag := ""
 	for i := 0; i < len(body); i++ {
 		c := body[i]
+		if dollarTag != "" {
+			if c == '$' && strings.HasPrefix(body[i:], dollarTag) {
+				cur.WriteString(dollarTag)
+				i += len(dollarTag) - 1
+				dollarTag = ""
+				continue
+			}
+			cur.WriteByte(c)
+			continue
+		}
 		if inStr {
 			cur.WriteByte(c)
 			if c == '\'' {
@@ -248,6 +296,14 @@ func splitSQLStatements(body string) []string {
 				inStr = false
 			}
 			continue
+		}
+		if c == '$' {
+			if tag, ok := dollarQuoteTagAt(body, i); ok {
+				dollarTag = tag
+				cur.WriteString(tag)
+				i += len(tag) - 1
+				continue
+			}
 		}
 		if c == '\'' {
 			inStr = true
@@ -274,4 +330,22 @@ func splitSQLStatements(body string) []string {
 		out = append(out, s)
 	}
 	return out
+}
+
+// dollarQuoteTagAt reports the opening tag of a dollar-quoted string at i: "$$"
+// or "$name$" with name made of letters, digits and underscores and not starting
+// with a digit. PostgreSQL treats any such tag as a literal delimiter.
+func dollarQuoteTagAt(body string, i int) (string, bool) {
+	j := i + 1
+	for j < len(body) {
+		c := body[j]
+		if c == '$' {
+			return body[i : j+1], true
+		}
+		if !(c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (j > i+1 && c >= '0' && c <= '9')) {
+			return "", false
+		}
+		j++
+	}
+	return "", false
 }

@@ -1,0 +1,81 @@
+{
+  "GET /api/v1/wallets/{id}/receive": {
+    "status": 200,
+    "body": {
+      "walletId": "w_01",
+      "address": "9xQeWvG816bUx9EPa2r5yY8o1uYb2qVYV6cR7oQx4ZsA",
+      "network": "devnet",
+      "mints": [
+        {
+          "symbol": "SOL",
+          "mint": "So11111111111111111111111111111111111111112",
+          "decimals": 9
+        },
+        {
+          "symbol": "USDC",
+          "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+          "decimals": 6
+        }
+      ],
+      "memo": null,
+      "guide": {
+        "title": "Enviá solo SOL o USDC de la red devnet",
+        "steps": [
+          "Abrí la wallet de origen y elegí el mismo activo.",
+          "Verificá que la red sea devnet: otra red pierde los fondos.",
+          "Copiá la dirección o escaneá el QR y enviá."
+        ],
+        "warning": "Los fondos de otra red (mainnet) no llegan a esta wallet y no se pueden recuperar desde Onda."
+      },
+      "faucet": {
+        "available": true,
+        "instructions": "El RPC público de Solana no da airdrops: pedí SOL devnet en faucet.solana.com con tu dirección y USDC de prueba por el procedimiento manual documentado.",
+        "url": null
+      }
+    }
+  },
+  "GET /api/v1/wallets/{id}/deposits": {
+    "status": 200,
+    "body": {
+      "items": [
+        {
+          "signature": "4sGj…",
+          "mint": "USDC",
+          "amountAtomic": "1000000",
+          "amountUsd": 1,
+          "slot": 312345678,
+          "blockTime": "2026-12-01T14:02:11.000Z",
+          "explorerUrl": "https://explorer.solana.com/tx/4sGj?cluster=devnet"
+        }
+      ],
+      "network": "devnet",
+      "scannedUntil": "2026-12-01T15:40:00.000Z"
+    }
+  },
+  "GET /api/v1/address-book": {
+    "status": 200,
+    "body": {
+      "items": [
+        {
+          "id": "ab_01",
+          "address": "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU",
+          "label": "Mati",
+          "network": "devnet",
+          "createdAt": "2026-12-01T10:00:00.000Z",
+          "lastUsedAt": null
+        }
+      ]
+    }
+  },
+  "POST /api/v1/address-book": {
+    "status": 201,
+    "body": {
+      "id": "ab_02",
+      "address": "5Q544fKrFoe6tsEbD7S8EmxGTJYAKtTVhAW5Q5pge4j1",
+      "label": "Casa",
+      "network": "devnet",
+      "createdAt": "2026-12-01T15:50:00.000Z",
+      "lastUsedAt": null
+    }
+  }
+}

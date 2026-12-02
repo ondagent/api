@@ -523,6 +523,36 @@ func buildSolTransferMessage(from, to []byte, lamports uint64, blockhash []byte)
 	return msg, nil
 }
 
+// buildSplTransferMessage assembles an SPL token transfer from an owner to a
+// destination token account. The owner is the only signer and the token program
+// is the only readonly account, so the header is 1/1/1.
+func buildSplTransferMessage(owner, source, dest []byte, amount uint64, blockhash []byte) ([]byte, error) {
+	if len(owner) != 32 || len(source) != 32 || len(dest) != 32 || len(blockhash) != 32 {
+		return nil, fmt.Errorf("claves o blockhash inválidos")
+	}
+	tokenProgram, err := base58Decode("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA")
+	if err != nil {
+		return nil, err
+	}
+	msg := []byte{1, 1, 1} // 1 required signature, owner readonly signed, token program readonly unsigned
+	msg = appendShortVec(msg, 4)
+	msg = append(msg, owner...)
+	msg = append(msg, source...)
+	msg = append(msg, dest...)
+	msg = append(msg, tokenProgram...)
+	msg = append(msg, blockhash...)
+	msg = appendShortVec(msg, 1) // one instruction
+	msg = append(msg, byte(3))   // token program index
+	msg = appendShortVec(msg, 3)
+	msg = append(msg, 1, 2, 0) // source, destination, owner
+	data := make([]byte, 9)
+	data[0] = 3 // Transfer
+	putUint64LE(data[1:9], amount)
+	msg = appendShortVec(msg, len(data))
+	msg = append(msg, data...)
+	return msg, nil
+}
+
 func appendShortVec(dst []byte, n int) []byte {
 	for {
 		b := byte(n & 0x7f)

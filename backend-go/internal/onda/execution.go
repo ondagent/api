@@ -35,6 +35,11 @@ func (a *App) execMode() string {
 // the execution network instead of stored, because it is a deployment-level
 // constant.
 func (a *App) bindConnectedWallet(userID, address, network string) (*Row, error) {
+	if a.cfg.FeatureWalletEmbedded {
+		// With the proof of possession on, a declarative bind is exactly what
+		// E2 removed: an address anyone can type.
+		return nil, makeErr("PROOF_REQUIRED", "Vinculá tu wallet con la prueba de posesión: el bind declarativo ya no se acepta", 409)
+	}
 	if !ValidCanonicalAddress(address) {
 		return nil, makeErr("VALIDATION", "Dirección de wallet inválida", 422)
 	}
@@ -48,9 +53,15 @@ func (a *App) bindConnectedWallet(userID, address, network string) (*Row, error)
 	if existing := a.connectedWalletRow(userID, address); existing != nil {
 		return existing, nil
 	}
+	if other := a.db.GetRow("SELECT user_id FROM wallets WHERE solana_address=? AND unbound_at IS NULL AND user_id<>?", address, userID); other != nil {
+		return nil, makeErr("WALLET_ALREADY_BOUND", walletAlreadyBoundMessage, 409)
+	}
 	id := ID()
-	if _, err := a.db.Exec("INSERT INTO wallets VALUES(?,?,?,?,?,?)",
+	if _, err := a.db.Exec("INSERT INTO wallets(id,user_id,provider,mode,solana_address,created_at) VALUES(?,?,?,?,?,?)",
 		id, userID, walletProviderConnected, walletModeConnected, address, NowIso()); err != nil {
+		if isUniqueViolation(err) {
+			return nil, makeErr("WALLET_ALREADY_BOUND", walletAlreadyBoundMessage, 409)
+		}
 		return nil, err
 	}
 	return a.db.GetRow("SELECT * FROM wallets WHERE id=?", id), nil
@@ -58,9 +69,9 @@ func (a *App) bindConnectedWallet(userID, address, network string) (*Row, error)
 
 func (a *App) connectedWalletRow(userID, address string) *Row {
 	if address == "" {
-		return a.db.GetRow("SELECT * FROM wallets WHERE user_id=? AND provider=? ORDER BY created_at ASC LIMIT 1", userID, walletProviderConnected)
+		return a.db.GetRow("SELECT * FROM wallets WHERE user_id=? AND provider=? AND unbound_at IS NULL ORDER BY created_at ASC LIMIT 1", userID, walletProviderConnected)
 	}
-	return a.db.GetRow("SELECT * FROM wallets WHERE user_id=? AND provider=? AND solana_address=?", userID, walletProviderConnected, address)
+	return a.db.GetRow("SELECT * FROM wallets WHERE user_id=? AND provider=? AND solana_address=? AND unbound_at IS NULL", userID, walletProviderConnected, address)
 }
 
 // resolveTaker picks the wallet a quote is built for. Paper mode keeps the
@@ -119,6 +130,24 @@ func (a *App) prepareSigning(c *Row) (JObj, error) {
 	if !hasTx || txB64 == "" {
 		return nil, a.failReal(c, "", "NO_TRANSACTION", "La cotización no trajo transacción de Jupiter")
 	}
+	policy, err := a.evaluatePolicy(txB64, address, q.Str("min_out_atomic"))
+	if err != nil {
+		// A policy that cannot run is a failure, not a wait: the confirmation is
+		// closed so a retry never answers "confirmed" with nothing to sign.
+		_ = a.failReal(c, "", "POLICY_UNAVAILABLE", errMsg(err))
+		return nil, err
+	}
+	if err := a.recordPolicy(q.Str("id"), policy); err != nil {
+		// Without the verdict on record there is nothing to publish at the gate
+		// and nothing to audit later: fail here rather than sign on a policy
+		// nobody can read back.
+		_ = a.failReal(c, "", "POLICY_NOT_RECORDED", "No pude guardar el veredicto de política: "+errMsg(err))
+		return nil, makeErr("POLICY_NOT_RECORDED", "No pude guardar el veredicto de política: "+errMsg(err), 500)
+	}
+	if policy.Verdict != policyVerdictOK {
+		return nil, a.failReal(c, "", "TX_POLICY_VIOLATION",
+			"La transacción de Jupiter no pasó la política de seguridad: "+strings.Join(policy.Reasons, ", "))
+	}
 	gas := quoteGas(q)
 	solLamports, err := a.chain().solBalance(address)
 	if err != nil {
@@ -150,6 +179,7 @@ func (a *App) prepareSigning(c *Row) (JObj, error) {
 			F("transactionB64", txB64), F("walletAddress", address),
 			F("quoteId", q.Str("id")), F("expiresAt", q.Str("expires_at")),
 			F("network", a.chain().network()),
+			F("policy", policy.JSON()),
 		)),
 		F("message", fmt.Sprintf("Firmá con tu wallet %s. Onda no tiene tu clave: la firma sale de Phantom.", shortAddr(address))),
 	), nil

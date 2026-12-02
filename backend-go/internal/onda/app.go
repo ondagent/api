@@ -35,6 +35,13 @@ type App struct {
 	routePatterns []string
 	stopSweepers  []func()
 	handler       http.Handler
+
+	// opsState remembers the last state per alert so a transition is logged once
+	// instead of on every sweep.
+	opsMu     sync.Mutex
+	opsState  map[string]string
+	opsSnap   *OpsSnapshot
+	opsSnapAt int64
 }
 
 type rateBucket struct {
@@ -80,6 +87,15 @@ func New(cfg *Config, dbPath string, up *Upstream) (*App, error) {
 	if up == nil {
 		up = &Upstream{}
 	}
+	// Paper mode answers its own quotes, orders and prices from the fixtures in
+	// simulated.go, so a paper swap cannot be stopped by a third party being
+	// down or rate-limited. An injected transport wins: tests and the HTTP
+	// replay bring their own, and the live path keeps Jupiter.
+	if !cfg.ExecutionEnabled && up.HTTP == nil {
+		simulated := *up
+		simulated.HTTP = simulatedTransport{}
+		up = &simulated
+	}
 	a := &App{
 		cfg:         cfg,
 		db:          db,
@@ -124,6 +140,8 @@ func (a *App) startSweepers() {
 		func() {
 			defer func() { _ = recover() }()
 			a.ExpireStaleConfirmations(0)
+			a.expireCopyProposals(NowMs())
+			a.reconcileSwapReservations("")
 		}()
 	})
 	var stop3 func()
@@ -141,6 +159,7 @@ func (a *App) startSweepers() {
 		func() {
 			defer func() { _ = recover() }()
 			a.reconcileExecuting(0)
+			a.reconcileTransfers(0)
 		}()
 	})
 	stop2 := every(300000, func() {
@@ -149,7 +168,13 @@ func (a *App) startSweepers() {
 			a.CleanupExpiredDemo("")
 		}()
 	})
-	a.stopSweepers = []func(){stop1, stop2, stopReconcile}
+	a.seedCatalog()
+	stopChallenges := every(300000, func() {
+		defer func() { _ = recover() }()
+		a.pruneWalletChallenges()
+	})
+	stopOps := a.startOpsAlerts()
+	a.stopSweepers = []func(){stop1, stop2, stopReconcile, stopChallenges, stopOps}
 	if stop3 != nil {
 		a.stopSweepers = append(a.stopSweepers, stop3)
 	}
@@ -178,16 +203,47 @@ func every(ms int, fn func()) func() {
 
 // BootCheck is the fail-closed Jupiter registry verification Node runs in
 // index.ts after buildApp. Kept separate so tests stay offline.
+// SimulatedUpstream reports whether quotes and prices come from the local
+// fixtures instead of Jupiter, which is the case whenever execution is off and
+// no transport was injected.
+func (a *App) SimulatedUpstream() bool {
+	_, ok := a.up.HTTP.(simulatedTransport)
+	return ok
+}
+
 func (a *App) BootCheck() error {
+	// Nothing to verify against in paper mode: the mints are pinned in code and
+	// the registry check exists to catch a live mint drifting from Jupiter. It
+	// is skipped here out loud rather than answered by a fixture that would only
+	// confirm itself.
+	if a.SimulatedUpstream() {
+		return nil
+	}
 	tokens := []TokenInfo{USDC}
 	for _, s := range []string{"SPYx", "AAPLx", "NVDAx"} {
 		tokens = append(tokens, *BySymbol(s))
 	}
+	var unreachable error
 	for _, t := range tokens {
-		v := a.up.VerifyRegistryToken(t.Mint)
+		v, err := a.up.VerifyRegistryTokenErr(t.Mint)
+		if err != nil {
+			// Jupiter did not answer (429, timeout, DNS): that says nothing about
+			// the mint, and a provider outage must not keep a revision from
+			// starting. Strict mode keeps the old behaviour for whoever wants it.
+			unreachable = err
+			continue
+		}
 		if !v.Verified {
+			// Jupiter answered and does not know this mint: that is a real
+			// integrity signal and fails closed, in every mode.
 			return fmt.Errorf("Registry boot check FAILED (fail closed): %s %s no verificado en Jupiter", t.Symbol, t.Mint)
 		}
+	}
+	if unreachable != nil {
+		if a.cfg.BootCheckStrict {
+			return fmt.Errorf("Registry boot check: Jupiter inalcanzable con ONDA_BOOT_CHECK=strict: %w", unreachable)
+		}
+		fmt.Printf("[boot] aviso: no pude verificar el registry contra Jupiter (%v); el servicio arranca igual\n", unreachable)
 	}
 	return nil
 }
@@ -220,6 +276,21 @@ func (a *App) Handler() http.Handler {
 	register("POST /api/v1/auth/login", a.handleLogin)
 	register("POST /api/v1/auth/logout", a.wrapErr(a.handleLogout))
 	register("GET /api/v1/me", a.wrapErr(a.handleMe))
+	register("GET /api/v1/me/limits", a.wrapErr(a.handleMeLimits))
+	register("GET /api/v1/me/export", a.wrapErr(a.handleExportMe))
+	register("GET /api/v1/server-info", a.handleServerInfo)
+	if a.cfg.FeatureAccountV2 {
+		register("POST /api/v1/auth/verify-email", a.wrapErr(a.handleVerifyEmail))
+		register("POST /api/v1/auth/resend-verification", a.wrapErr(a.handleResendVerification))
+		register("POST /api/v1/auth/password/forgot", a.wrapErr(a.handlePasswordForgot))
+		register("POST /api/v1/auth/password/reset", a.wrapErr(a.handlePasswordReset))
+		register("POST /api/v1/auth/mfa/totp", a.wrapErr(a.handleMFATotp))
+		register("DELETE /api/v1/auth/mfa/totp", a.wrapErr(a.handleMFADisable))
+		register("GET /api/v1/settings/sessions", a.wrapErr(a.handleListSessions))
+		register("DELETE /api/v1/settings/sessions/{id}", a.wrapErr(a.handleRevokeSession))
+		register("PATCH /api/v1/me", a.wrapErr(a.handlePatchMe))
+		register("DELETE /api/v1/me", a.wrapErr(a.handleDeleteMe))
+	}
 	if a.paperPlanEnabled() {
 		register("GET "+planBase, a.wrapErr(a.handlePaperPlan))
 		register("POST "+planBase, a.wrapErr(a.handlePaperPlan))
@@ -240,6 +311,49 @@ func (a *App) Handler() http.Handler {
 	register("GET /api/v1/connected-wallet/balances", a.wrapErr(a.handleConnectedBalances))
 	register("POST /api/v1/wallets/{id}/deposit", a.wrapErr(a.handleDeposit))
 	register("POST /api/v1/wallets/connected", a.wrapErr(a.handleBindConnectedWallet))
+	if a.cfg.FeatureWalletEmbedded {
+		register("POST /api/v1/wallets/connected/challenge", a.wrapErr(a.handleWalletChallenge))
+		register("DELETE /api/v1/wallets/{id}", a.wrapErr(a.handleUnbindWallet))
+		register("GET /api/v1/wallets/{id}/balances", a.wrapErr(a.handleWalletBalances))
+	}
+	if a.cfg.FeatureSwapsGeneric {
+		register("GET /api/v1/catalog", a.handleCatalog)
+		register("GET /api/v1/catalog/pairs", a.handleCatalogPairs)
+		register("POST /api/v1/swaps/policy-preview", a.wrapErr(a.handlePolicyPreview))
+	}
+	if a.cfg.FeatureTransfers {
+		register("GET /api/v1/wallets/{id}/receive", a.wrapErr(a.handleReceive))
+		register("GET /api/v1/wallets/{id}/deposits", a.wrapErr(a.handleDeposits))
+		register("GET /api/v1/address-book", a.wrapErr(a.handleListAddressBook))
+		register("POST /api/v1/address-book", a.wrapErr(a.handleSaveAddress))
+		register("DELETE /api/v1/address-book/{id}", a.wrapErr(a.handleDeleteAddress))
+		register("POST /api/v1/transfers", a.wrapErr(a.handleCreateTransfer))
+		register("GET /api/v1/transfers/{id}", a.wrapErr(a.handleGetTransfer))
+	}
+	if a.cfg.FeatureSocial {
+		register("GET /api/v1/me/visibility", a.wrapErr(a.handleGetOwnVisibility))
+		register("PATCH /api/v1/me/visibility", a.wrapErr(a.handleSetVisibility))
+		register("GET /api/v1/friends", a.wrapErr(a.handleListFriends))
+		register("GET /api/v1/friends/requests", a.wrapErr(a.handleListFriendRequests))
+		register("POST /api/v1/friends/requests", a.wrapErr(a.handleFriendRequest))
+		register("POST /api/v1/friends/requests/{id}/accept", a.wrapErr(a.handleFriendAccept))
+		register("POST /api/v1/friends/requests/{id}/decline", a.wrapErr(a.handleFriendDecline))
+		register("DELETE /api/v1/friends/{userId}", a.wrapErr(a.handleFriendRemove))
+		register("GET /api/v1/users/{handle}", a.wrapErr(a.handleGetProfile))
+		register("GET /api/v1/users/{handle}/portfolio", a.wrapErr(a.handleGetPortfolio))
+		register("POST /api/v1/follows/{handle}", a.wrapErr(a.handleFollow))
+		register("DELETE /api/v1/follows/{handle}", a.wrapErr(a.handleUnfollow))
+		register("POST /api/v1/copy", a.wrapErr(a.handleCreateCopy))
+		register("DELETE /api/v1/copy/{leaderHandle}", a.wrapErr(a.handleDeleteCopy))
+		register("GET /api/v1/copy/proposals", a.wrapErr(a.handleCopyProposals))
+		register("POST /api/v1/blocks/{userId}", a.wrapErr(a.handleBlock))
+		register("DELETE /api/v1/blocks/{userId}", a.wrapErr(a.handleUnblock))
+	}
+	if a.cfg.OpsToken != "" {
+		// Operator probes: counts only, never a user id or an address.
+		register("GET /api/v1/ops/alerts", a.handleOpsAlerts)
+		register("GET /api/v1/ops/metrics", a.handleOpsMetrics)
+	}
 	register("POST /api/v1/quotes", a.wrapErr(a.handleCreateQuoteRoute))
 	register("POST /api/v1/chat/message", a.wrapErr(a.handleChat))
 	register("POST /api/v1/confirmations/{id}/present", a.wrapErr(a.handlePresent))
@@ -285,7 +399,7 @@ func (a *App) auth(r *http.Request, ctx *reqCtx) error {
 	if exp, ok := ParseISO(s.Str("expires_at")); ok && exp.UnixMilli() < NowMs() {
 		return makeErr("UNAUTHORIZED", "Sesión vencida", 401)
 	}
-	u := a.db.GetRow("SELECT id,email FROM users WHERE id=?", s.Str("user_id"))
+	u := a.db.GetRow("SELECT id,email FROM users WHERE id=? AND deleted_at IS NULL", s.Str("user_id"))
 	if u == nil {
 		return makeErr("UNAUTHORIZED", "Usuario no encontrado", 401)
 	}
@@ -462,7 +576,7 @@ func (a *App) bodyFor(w http.ResponseWriter, r *http.Request) (JObj, bool) {
 func bodyField(body JObj, key string) any { return ObjGet(body, key) }
 
 func (a *App) handleHealth(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, O(
+	body := O(
 		F("ok", true),
 		F("version", a.cfg.ServerVersion),
 		F("executionEnabled", a.cfg.ExecutionEnabled),
@@ -471,7 +585,11 @@ func (a *App) handleHealth(w http.ResponseWriter, r *http.Request) {
 		F("mcpContractVersion", a.cfg.MCPContractVersion),
 		F("sseEnabled", true),
 		F("demoModeEnabled", a.cfg.DemoModeEnabled),
-	))
+	)
+	if a.cfg.Env == envStaging {
+		body = append(body, F("env", a.cfg.Env), F("network", a.cfg.ExecutionNetwork))
+	}
+	writeJSON(w, 200, body)
 }
 
 // ---- auth routes ----
@@ -500,9 +618,12 @@ func (a *App) handleRegister(w http.ResponseWriter, r *http.Request) {
 	}
 	uid := ID()
 	emailStr := strings.ToLower(JSStrValue(email))
-	if _, err := a.db.Exec("INSERT INTO users VALUES(?,?,?,?)", uid, emailStr, hash, NowIso()); err != nil {
+	if _, err := a.db.Exec("INSERT INTO users(id,email,password_hash,created_at) VALUES(?,?,?,?)", uid, emailStr, hash, NowIso()); err != nil {
 		writeAPIError(w, makeErr("EMAIL_TAKEN", "Ese email ya está registrado", 409))
 		return
+	}
+	if a.cfg.FeatureAccountV2 {
+		a.deliverAccountEmail(r.Context(), uid, emailStr, tokenKindEmailVerify)
 	}
 	writeJSON(w, 201, O(F("id", uid), F("email", emailStr)))
 }
@@ -512,21 +633,45 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	email := strings.ToLower(JSStrValue(nz(bodyField(body, "email"))))
-	u := a.db.GetRow("SELECT * FROM users WHERE email=?", email)
-	verified := false
-	if u != nil && !IsDemoEmail(u.Str("email")) {
-		verified = VerifyPassword(u.Str("password_hash"), JSStrValue(nz(bodyField(body, "password"))))
+	email := emailKey(JSStrValue(nz(bodyField(body, "email"))))
+	ip := a.clientIP(r)
+	attempt, err := a.startLoginAttempt(r.Context(), email, ip)
+	if err != nil {
+		writeAPIError(w, err)
+		return
 	}
+	u := a.db.GetRow("SELECT * FROM users WHERE email=? AND deleted_at IS NULL", email)
+	hash := dummyLoginHash()
+	if u != nil && !IsDemoEmail(u.Str("email")) {
+		hash = u.Str("password_hash")
+	}
+	verified := VerifyPassword(hash, JSStrValue(nz(bodyField(body, "password"))))
 	if u == nil || IsDemoEmail(u.Str("email")) || !verified {
 		writeAPIError(w, makeErr("INVALID_CREDENTIALS", "Credenciales inválidas", 401))
 		return
+	}
+	if u.Str("mfa_activated_at") != "" {
+		code := JSStrValue(nz(bodyField(body, "mfaCode")))
+		if code == "" {
+			// No session, no cookie: the client has to prove the second factor.
+			writeAPIError(w, makeErr("MFA_REQUIRED", "Esta cuenta pide el código de dos pasos", 401))
+			return
+		}
+		secret := u.Str("mfa_secret")
+		if !verifyTOTP(secret, code) {
+			writeAPIError(w, makeErr("MFA_INVALID", "El código no es válido", 401))
+			return
+		}
 	}
 	sid := hexSecret(32)
 	csrfToken := hexSecret(32)
 	const maxAge = 8 * 3600
 	expires := isoMs(NowMs() + maxAge*1000)
-	_, _ = a.db.Exec("INSERT INTO sessions VALUES(?,?,?,?,?)", sid, u.Str("id"), csrfToken, expires, NowIso())
+	if err := a.createLoginSession(r, u, sid, csrfToken, expires); err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	a.db.Run("DELETE FROM login_attempts WHERE id=?", attempt)
 	a.writeSessionCookie(w, sid, fmt.Sprintf("Max-Age=%d", maxAge))
 	payload := O(F("id", u.Str("id")), F("email", u.Str("email")), F("csrfToken", csrfToken))
 	if a.paperPlanEnabled() {
@@ -580,6 +725,12 @@ func (a *App) handleMe(w http.ResponseWriter, r *http.Request) error {
 	)
 	if a.paperPlanEnabled() && !ctx.hasDemo {
 		payload = append(payload, F("paperPlanVersion", 1))
+	}
+	if a.cfg.FeatureAccountV2 {
+		if u := a.db.GetRow("SELECT handle,email_verified_at,mfa_activated_at FROM users WHERE id=?", ctx.userID); u != nil {
+			payload = append(payload, F("handle", nullableStr(u, "handle")),
+				F("emailVerified", u.Str("email_verified_at") != ""), F("mfaEnabled", u.Str("mfa_activated_at") != ""))
+		}
 	}
 	writeJSON(w, 200, payload)
 	return nil
@@ -881,6 +1032,9 @@ func (a *App) handleConnectedBalances(w http.ResponseWriter, r *http.Request) er
 	if err := a.rateLimit("wallet-balances:"+ctx.userID, 20, 60000); err != nil {
 		return err
 	}
+	if a.SimulatedUpstream() {
+		return simulatedNoChainError("No puedo leer los saldos on-chain de esta dirección")
+	}
 	snapshot, err := a.ConnectedWalletBalances(q)
 	if err != nil {
 		return err
@@ -951,6 +1105,8 @@ func (a *App) handleCreateQuoteRoute(w http.ResponseWriter, r *http.Request) err
 		F("expiresAt", quote.Str("expires_at")),
 		F("warning", warning),
 		F("mode", a.execMode()),
+		F("simulated", a.execMode() == execModePaper),
+		F("pricing", pricingJSON(quote, a)),
 		F("gas", quoteGas(quote).JSON()),
 		F("quoteAgeMs", float64(0)),
 	)
@@ -1179,7 +1335,7 @@ func (a *App) handleChat(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	conf, err := a.createConfirmation(ctx.userID, walletID, quote.Str("id"), text, intent.Symbol, intent.Kind, nil, requestID)
+	conf, err := a.createConfirmation(ctx.userID, walletID, quote.Str("id"), text, intent.Symbol, intent.Kind, nil, requestID, limitKindSwap)
 	if err != nil {
 		return err
 	}
@@ -1204,6 +1360,7 @@ func (a *App) handleChat(w http.ResponseWriter, r *http.Request) error {
 		F("slippageBps", float64(quote.Int("slippage_bps"))),
 		F("priceImpactPct", quote.Num("price_impact_pct")),
 		F("expiresAt", quote.Str("expires_at")), F("mode", a.execMode()),
+		F("simulated", a.execMode() == execModePaper),
 		F("gas", quoteGas(quote).JSON()),
 	)
 	if a.execMode() == execModeReal {
@@ -1211,6 +1368,12 @@ func (a *App) handleChat(w http.ResponseWriter, r *http.Request) error {
 	}
 	if decision := a.planDecision(conf); decision != nil {
 		card = append(card, F("planCheck", decision), F("quoteIn", FmtAtomic(quote.Str("amount_in_atomic"), ByMint(quote.Str("input_mint")).Decimals)))
+	}
+	if a.execMode() == execModePaper {
+		if policy := a.policyJSON(quote.Str("id"), execModePaper); policy != nil {
+			card = append(card, F("policy", policy),
+				F("planCheck", a.paperSwapPlanCheck(conf.Str("user_id"), conf.Str("wallet_id"), quote, conf.Str("id"))))
+		}
 	}
 	writeJSON(w, 200, O(
 		F("reply", fmt.Sprintf("%sEstás %s %s USD de %s (%s). Confirmá en la tarjeta para simular a quote.",
@@ -1339,6 +1502,22 @@ func (a *App) handleConfirm(w http.ResponseWriter, r *http.Request) error {
 	}
 	AppendAudit(a.db, strPtr(c.Str("id")), &ctx.userID, "confirmed", O(F("decidedBy", ctx.userID)))
 	a.hub.Confirmation(ctx.userID, a.db.GetRow("SELECT * FROM confirmations WHERE id=?", c.Str("id")))
+	if c.Str("kind") == confirmationKindTransfer {
+		if a.execMode() == execModeReal {
+			signing, err := a.prepareTransferSigning(a.db.GetRow("SELECT * FROM confirmations WHERE id=?", c.Str("id")))
+			if err != nil {
+				return err
+			}
+			writeJSON(w, 200, signing)
+			return nil
+		}
+		out, err := a.executePaperTransfer(c)
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, out)
+		return nil
+	}
 	if a.execMode() == execModeReal {
 		signing, err := a.prepareSigning(a.db.GetRow("SELECT * FROM confirmations WHERE id=?", c.Str("id")))
 		if err != nil {
@@ -1384,6 +1563,7 @@ func (a *App) handleConfirm(w http.ResponseWriter, r *http.Request) error {
 	}
 	resp := O(
 		F("id", c.Str("id")), F("status", done.Str("status")), F("mode", "paper"),
+		F("simulated", true),
 	)
 	if execution != nil {
 		resp = append(resp, F("execution", execution))
@@ -1417,6 +1597,14 @@ func (a *App) handleSubmit(w http.ResponseWriter, r *http.Request) error {
 	if a.execMode() != execModeReal {
 		return makeErr("EXECUTION_DISABLED", "La ejecución real está apagada en este entorno: la compra se simula.", 409)
 	}
+	if c.Str("kind") == confirmationKindTransfer {
+		out, err := a.submitTransferSigned(c, JSStrValue(nz(bodyField(body, "signedTransaction"))))
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, out)
+		return nil
+	}
 	if ex := a.recordedExecution(c); ex != nil {
 		writeJSON(w, 200, a.executedPayload(c, ex))
 		return nil
@@ -1446,6 +1634,18 @@ func (a *App) handleBindConnectedWallet(w http.ResponseWriter, r *http.Request) 
 	}
 	if err := csrfCheck(r, ctx); err != nil {
 		return err
+	}
+	if a.cfg.FeatureWalletEmbedded {
+		// E2 replaces the declarative bind: same route, proof required.
+		row, err := a.bindVerifiedWallet(r, ctx.userID, body)
+		if err != nil {
+			return err
+		}
+		AppendAudit(a.db, nil, &ctx.userID, "wallet_connected", O(
+			F("walletAddress", row.Str("solana_address")), F("provider", row.Str("provider")),
+			F("network", a.chain().network()), F("proof", "signature")))
+		writeJSON(w, 200, boundWalletJSON(a, row))
+		return nil
 	}
 	address := JSStrValue(nz(bodyField(body, "address")))
 	network := JSStrValue(nz(bodyField(body, "network")))
@@ -1491,6 +1691,8 @@ func (a *App) handleReject(w http.ResponseWriter, r *http.Request) error {
 		return makeErr("CONFIRMATION_NOT_REJECTABLE", "Estado "+c.Str("status")+" no rechazable", 409)
 	}
 	a.db.Run("UPDATE confirmations SET status='rejected', decided_at=?, decided_by=? WHERE id=?", NowIso(), ctx.userID, c.Str("id"))
+	a.releaseCopyProposalsFor(c.Str("id"), "rejected")
+	a.reconcileSwapReservations(ctx.userID)
 	AppendAudit(a.db, strPtr(c.Str("id")), &ctx.userID, "rejected", O(F("decidedBy", ctx.userID)))
 	a.hub.Confirmation(ctx.userID, a.db.GetRow("SELECT * FROM confirmations WHERE id=?", c.Str("id")))
 	writeJSON(w, 200, O(
@@ -1539,6 +1741,7 @@ func (a *App) handleGetConfirmation(w http.ResponseWriter, r *http.Request) erro
 	}
 	payload := O(
 		F("id", c.Str("id")), F("status", c.Str("status")), F("mode", c.Str("mode")),
+		F("simulated", c.Str("mode") == execModePaper),
 		F("symbol", c.Str("symbol")), F("side", c.Str("side")),
 		F("amountUsd", atomicToFloat(c.Str("amount_in_atomic"), 6)),
 		F("quotedOut", JSNumber(atomicToFloat(c.Str("quoted_out_atomic"), dec))),
@@ -1553,6 +1756,14 @@ func (a *App) handleGetConfirmation(w http.ResponseWriter, r *http.Request) erro
 	)
 	if receiptPayload != nil {
 		payload = append(payload, F("receipt", receiptPayload))
+	}
+	if policy := a.policyJSON(c.Str("quote_id"), c.Str("mode")); policy != nil {
+		payload = append(payload, F("policy", policy))
+	}
+	if c.Str("mode") == execModePaper {
+		if q := a.db.GetRow("SELECT * FROM quotes WHERE id=?", c.Str("quote_id")); q != nil && a.policyOf(q.Str("id")) != nil {
+			payload = append(payload, F("planCheck", a.paperSwapPlanCheck(c.Str("user_id"), c.Str("wallet_id"), q, c.Str("id"))))
+		}
 	}
 	if decision := a.planDecision(c); decision != nil {
 		inToken, outToken := ByMint(c.Str("input_mint")), ByMint(c.Str("output_mint"))

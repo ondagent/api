@@ -17,6 +17,10 @@ func newPlanApp(t *testing.T, fixture *FixtureUpstream) (*App, *httptest.Server)
 	t.Helper()
 	cfg := DefaultConfig()
 	cfg.PaperPlanEnabled, cfg.MCPEnabled = true, true
+	// These tests exercise plan arithmetic, not the provisional daily cap: they
+	// trade several times in one session, so the cap is raised out of the way and
+	// stays covered by limits_test.go and ber36_test.go.
+	cfg.DailyLimitUSD = 1000
 	app, err := New(cfg, testDBTarget(t), &fixture.Upstream)
 	if err != nil {
 		t.Fatal(err)

@@ -1,6 +1,7 @@
 package onda
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
@@ -28,13 +29,43 @@ func testKeypair(t *testing.T) (ed25519.PublicKey, ed25519.PrivateKey) {
 // account and an empty instruction list. The executor only needs the wire
 // envelope; real Jupiter transactions are covered by the devnet rehearsal and
 // by the wire-format unit test.
+// harnessWalletAta / harnessTokenAta are the two token accounts the harness
+// transaction moves between: a USDC account the wallet owns and the token
+// account the swap fills. They are fixed so fixtures can answer for them.
+var (
+	harnessWalletAta = base58Encode(bytes.Repeat([]byte{9}, 32))
+	harnessTokenAta  = base58Encode(bytes.Repeat([]byte{8}, 32))
+)
+
+// testMessage is a message the swap policy accepts: one transferChecked from
+// the user's USDC account into the user's token account plus the router call.
 func testMessage(payer []byte) []byte {
+	keys := [][]byte{payer}
+	for _, key := range []string{harnessWalletAta, harnessTokenAta, USDC.Mint, Registry[0].Mint, tokenProgramID, jupiterV6Program} {
+		raw, err := DecodeBase58(key)
+		if err != nil {
+			panic(err)
+		}
+		keys = append(keys, raw)
+	}
 	msg := []byte{1, 0, 1}
+	msg = appendShortVec(msg, len(keys))
+	for _, key := range keys {
+		msg = append(msg, key...)
+	}
+	msg = append(msg, make([]byte, 32)...)
 	msg = appendShortVec(msg, 2)
-	msg = append(msg, payer...)
-	msg = append(msg, make([]byte, 32)...)
-	msg = append(msg, make([]byte, 32)...)
-	return appendShortVec(msg, 0)
+	msg = append(msg, 5) // token program
+	msg = appendShortVec(msg, 4)
+	msg = append(msg, 1, 3, 2, 0) // source, mint, destination, owner
+	data := []byte{12, 1, 0, 0, 0, 0, 0, 0, 0, 6}
+	msg = appendShortVec(msg, len(data))
+	msg = append(msg, data...)
+	msg = append(msg, 6) // jupiter v6
+	msg = appendShortVec(msg, 3)
+	msg = append(msg, 0, 1, 2)
+	msg = appendShortVec(msg, 0)
+	return msg
 }
 
 func quoteAndSigned(t *testing.T, payer ed25519.PublicKey, priv ed25519.PrivateKey) (quoteB64, signedB64 string) {
@@ -77,6 +108,31 @@ func newRealHarness(t *testing.T, email string) *realHarness {
 				return "25000000"
 			}
 			return ""
+		}
+		fx.AccountOwnerFn = func(key string) (string, bool) {
+			switch key {
+			case harnessWalletAta, harnessTokenAta:
+				return h.address, true
+			}
+			return "", false
+		}
+		fx.AmountFn = func(key string) (string, bool) {
+			switch key {
+			case harnessWalletAta:
+				return "25000000", true
+			case harnessTokenAta:
+				return "0", true
+			}
+			return "", false
+		}
+		fx.PostAmountsFn = func(key string) (string, bool) {
+			switch key {
+			case harnessWalletAta:
+				return "24000000", true
+			case harnessTokenAta:
+				return "1352249", true
+			}
+			return "", false
 		}
 	})
 	if err != nil {
@@ -445,4 +501,31 @@ func TestRealQuoteRefusesDevnetAndSponsoredFees(t *testing.T) {
 		t.Fatalf("sponsored order: %d %s", st, body)
 	}
 	_ = fx
+}
+
+// TestPolicyUnavailableFailsTheConfirmation: when the policy cannot read the
+// cluster it needs, the swap never reaches the user and the confirmation is
+// closed instead of sitting in `confirmed` with nothing to sign.
+func TestPolicyUnavailableFailsTheConfirmation(t *testing.T) {
+	h := newRealHarness(t, "nosim@test.dev")
+	h.fx.AccountOwnerFn = func(string) (string, bool) { return "", false }
+
+	confID, _ := h.quote(t, "10")
+	mustDo(t, h.srv, "POST", "/api/v1/confirmations/"+confID+"/present", "", h.user.headers())
+	st, body := doJSON(t, h.srv, "POST", "/api/v1/confirmations/"+confID+"/confirm", "", h.user.headers())
+	if st != 503 {
+		t.Fatalf("confirm status %d, want 503 (%s)", st, body)
+	}
+	parsed := mustParse(t, body)
+	errObj, _ := ObjGet(parsed, "error").(JObj)
+	if strField(errObj, "code") != "POLICY_UNAVAILABLE" {
+		t.Fatalf("error code %q (%s)", strField(errObj, "code"), body)
+	}
+	got := mustParse(t, mustDo(t, h.srv, "GET", "/api/v1/confirmations/"+confID, "", h.user.headers()))
+	if strField(got, "status") != "failed" {
+		t.Fatalf("confirmation status %q, want failed", strField(got, "status"))
+	}
+	if h.fx.SendCount != 0 {
+		t.Fatalf("sent %d transactions, want none", h.fx.SendCount)
+	}
 }

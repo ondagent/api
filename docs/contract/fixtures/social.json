@@ -1,0 +1,143 @@
+{
+  "PATCH /api/v1/me/visibility": {
+    "status": 200,
+    "body": {
+      "portfolio": "friends",
+      "hideAmounts": true
+    }
+  },
+  "GET /api/v1/me/visibility": {
+    "status": 200,
+    "body": {
+      "handle": "dino",
+      "portfolio": "friends",
+      "hideAmounts": true
+    }
+  },
+  "GET /api/v1/users/{handle}": {
+    "status": 200,
+    "body": {
+      "handle": "dino",
+      "displayName": "Dino",
+      "visibility": "friends",
+      "relationship": "friend",
+      "hideAmounts": true,
+      "friendsCount": 3,
+      "followersCount": 1
+    }
+  },
+  "GET /api/v1/users/{handle}/portfolio": {
+    "status": 200,
+    "body": {
+      "handle": "dino",
+      "displayName": "Dino",
+      "visibility": "friends",
+      "relationship": "friend",
+      "hideAmounts": true,
+      "summary": {
+        "totalUsd": null,
+        "totalPct": 12.4,
+        "positions": [
+          {
+            "symbol": "SPYx",
+            "weightPct": 62.1
+          },
+          {
+            "symbol": "USDC",
+            "weightPct": 37.9
+          }
+        ]
+      },
+      "asOf": "2026-12-01T15:00:00.000Z"
+    }
+  },
+  "GET /api/v1/friends": {
+    "status": 200,
+    "body": {
+      "items": [
+        {
+          "userId": "u_mati",
+          "handle": "mati",
+          "displayName": "Mati",
+          "since": "2026-12-01T15:46:00.000Z"
+        }
+      ],
+      "total": 1
+    }
+  },
+  "GET /api/v1/friends/requests": {
+    "status": 200,
+    "body": {
+      "items": [
+        {
+          "id": "fr_02",
+          "userId": "u_lu",
+          "handle": "lu",
+          "displayName": "Lu",
+          "createdAt": "2026-12-02T11:05:00.000Z"
+        }
+      ],
+      "total": 1
+    }
+  },
+  "POST /api/v1/friends/requests": {
+    "status": 201,
+    "body": {
+      "id": "fr_01",
+      "state": "pending"
+    }
+  },
+  "POST /api/v1/friends/requests/{id}/accept": {
+    "status": 200,
+    "body": {
+      "id": "fr_01",
+      "state": "accepted"
+    }
+  },
+  "POST /api/v1/copy": {
+    "status": 201,
+    "body": {
+      "leaderHandle": "dino",
+      "capUsd": 10,
+      "state": "active",
+      "createdAt": "2026-12-01T15:47:00.000Z"
+    }
+  },
+  "GET /api/v1/copy/proposals": {
+    "status": 200,
+    "body": {
+      "items": [
+        {
+          "id": "cp_01",
+          "confirmationId": "cf_01",
+          "leaderHandle": "dino",
+          "symbol": "SPYx",
+          "side": "buy",
+          "amountUsd": 4,
+          "reservedUsd": 4,
+          "expiresAt": "2026-12-01T15:48:00.000Z",
+          "state": "pending"
+        }
+      ],
+      "total": 1
+    }
+  },
+  "error PROFILE_NOT_FOUND / NOT_FRIENDS / BLOCKED": {
+    "status": 404,
+    "body": {
+      "error": {
+        "code": "PROFILE_NOT_FOUND",
+        "message": "Not found"
+      }
+    }
+  },
+  "error COPY_CAP_EXCEEDED": {
+    "status": 422,
+    "body": {
+      "error": {
+        "code": "COPY_CAP_EXCEEDED",
+        "message": "El tope de copy no puede superar el límite diario (15 USD)."
+      }
+    }
+  }
+}

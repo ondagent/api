@@ -187,7 +187,7 @@ func (a *App) handleOfferPrepare(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	conf, err := a.createConfirmation(ctx.userID, wallet.Str("id"), quote.Str("id"), "Aporte programado "+offer.Str("period"), revision.target, "buy", nil, requestID)
+	conf, err := a.createConfirmation(ctx.userID, wallet.Str("id"), quote.Str("id"), "Aporte programado "+offer.Str("period"), revision.target, "buy", nil, requestID, "")
 	if err != nil {
 		return err
 	}

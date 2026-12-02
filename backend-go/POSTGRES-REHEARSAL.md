@@ -61,6 +61,28 @@ parcial `one_pending_per_user` y los índices del plan. Las migraciones son solo
 adelante: este tramo no incluye migraciones de baja, porque volver a SQLite no es volver una
 migración de esquema (ver §8).
 
+### 3.1 Dos roles: quién migra y quién sirve (BER-41)
+
+En producción las migraciones las corre el **dueño** de las tablas (`ondaadmin`) y la
+aplicación sirve como otro rol (`onda_app`). Una migración que crea tablas como el dueño deja
+al rol de la aplicación sin ningún privilegio sobre ellas: la app arranca y responde 500
+(`permission denied`, SQLSTATE 42501) en la primera consulta. Por eso existe
+`0012_grants`, y por eso no alcanza con «dar permisos a mano»: los próximos objetos volverían
+a nacer cerrados.
+
+| Pieza | Cómo funciona |
+| --- | --- |
+| Rol runtime | `ONDA_APP_ROLE`, default `onda_app`. El migrador lo pasa a cada transacción con `SET LOCAL onda.app_role`, así el archivo de la migración no cambia de checksum según el entorno. |
+| Dueño | El rol que corre `onda-api migrate`. Los `GRANT` nombran objetos, no dueños, así que no hay ningún nombre de dueño escrito en la migración. |
+| Permisos | Matriz explícita por tabla y por operación (`S I U D` medidos contra el código real), más `USAGE` en las seis secuencias que la app incrementa. Nada de `GRANT ON ALL TABLES` ni de `ALTER DEFAULT PRIVILEGES`: una tabla nueva no queda abierta por accidente. |
+| `schema_migrations` | `SELECT`, con `REVOKE` explícito de `INSERT`, `UPDATE`, `DELETE` y `TRUNCATE`: la app lo lee, no lo escribe. |
+| Rol ausente | En devnet o local no existe `onda_app`: la migración avisa con un `NOTICE` y no hace nada. Si el rol se crea después, se vuelve a aplicar la 0012 a mano (es idempotente): `psql "$DATABASE_URL" -f internal/onda/migrations/postgres/0012_grants.sql`, o `DELETE FROM schema_migrations WHERE version='0012_grants'` y `onda-api migrate` de nuevo. |
+
+La migración anota en `migration_grant_audit` cada permiso que concedió o revocó. Su `.down`
+lee ese libro y devuelve exactamente eso, así que no toca un permiso que ya existía antes y
+un segundo `migrate` la vuelve a aplicar completa. El ensayo arriba-abajo-arriba con dos
+roles reales está en `internal/onda/pg_grants_test.go` y corre en la suite PostgreSQL.
+
 ## 4. Qué cambia respecto del esquema SQLite
 
 Tres diferencias de tipos y una columna, todas para conservar datos idénticos:

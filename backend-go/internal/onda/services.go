@@ -10,6 +10,19 @@ import (
 // services.go ports services.ts: paper ledger math, quote creation, the
 // confirmation state machine, execution (paper-only, fail-closed), portfolio.
 
+// pricingJSON is the pricing disclosure of a paper quote: the fixture price of
+// each side of the pair and where it comes from. Real quotes carry Jupiter's own
+// impact and route data, so the field is absent there instead of invented.
+func pricingJSON(quote *Row, a *App) any {
+	if a.execMode() != execModePaper {
+		return nil
+	}
+	if p, ok := simulatedPricing(quote.Str("input_mint"), quote.Str("output_mint")); ok {
+		return p
+	}
+	return nil
+}
+
 func makeErr(code, msg string, status int) *ApiError {
 	return &ApiError{Code: code, Msg: msg, Status: status}
 }
@@ -96,7 +109,7 @@ func createPaperWallet(app *App, userID string) *Row {
 	)
 	_ = w
 	idv := ID()
-	_, _ = app.db.Exec("INSERT INTO wallets VALUES(?,?,?,?,?,?)", idv, userID, "paper-ledger", "paper", nil, NowIso())
+	_, _ = app.db.Exec("INSERT INTO wallets(id,user_id,provider,mode,solana_address,created_at) VALUES(?,?,?,?,?,?)", idv, userID, "paper-ledger", "paper", nil, NowIso())
 	return app.db.GetRow("SELECT * FROM wallets WHERE id=?", idv)
 }
 
@@ -342,10 +355,14 @@ func (a *App) supersedePending(userID string, exceptID *string) {
 func (a *App) CreateConfirmation(userID, walletID, quoteID, rawIntent, symbol, side string, proposedVia JObj) (*Row, error) {
 	unlock := a.lockPaperTrades()
 	defer unlock()
-	return a.createConfirmation(userID, walletID, quoteID, rawIntent, symbol, side, proposedVia, "")
+	return a.createConfirmation(userID, walletID, quoteID, rawIntent, symbol, side, proposedVia, "", limitKindSwap)
 }
 
-func (a *App) createConfirmation(userID, walletID, quoteID, rawIntent, symbol, side string, proposedVia JObj, requestID string) (*Row, error) {
+// createConfirmation builds the gate card. limitKind is the shared-counter kind
+// this confirmation books while it is alive (a swap books itself, and a copy
+// proposal arrives with its reservation already made), so every way of creating
+// a confirmation decides in one visible place whether it spends the day's cap.
+func (a *App) createConfirmation(userID, walletID, quoteID, rawIntent, symbol, side string, proposedVia JObj, requestID, limitKind string) (*Row, error) {
 	if existing := a.db.GetRow("SELECT * FROM confirmations WHERE quote_id=?", quoteID); existing != nil {
 		if existing.Str("user_id") != userID {
 			return nil, makeErr("QUOTE_NOT_OWNED", "Quote ajena", 404)
@@ -392,8 +409,32 @@ func (a *App) createConfirmation(userID, walletID, quoteID, rawIntent, symbol, s
 	} else {
 		a.supersedePending(userID, nil)
 	}
+	// The paper swap is judged by the same policy the real path runs, with the
+	// deltas supplied from the reference prices and the user's paper accounts.
+	// Its verdict is recorded like a real one, so the gate publishes what was
+	// decided and the confirmation cannot be credited on a verdict that is not ok.
+	if a.execMode() == execModePaper {
+		verdict := a.paperPolicyVerdict(userID, walletID, q)
+		if err := a.recordPolicy(q.Str("id"), verdict); err != nil {
+			return nil, makeErr("POLICY_NOT_RECORDED",
+				"No pude guardar el veredicto de política de la cotización: "+errMsg(err), 500)
+		}
+		if verdict.Verdict != policyVerdictOK {
+			return nil, makeErr("TX_POLICY_VIOLATION",
+				"La cotización paper no pasó la política de seguridad: "+strings.Join(verdict.Reasons, ", "), 422)
+		}
+	}
 	cID := ID()
 	created := NowIso()
+	booked := 0.0
+	if limitKind != "" {
+		booked = quoteLimitUSD(q)
+		if booked > 0 {
+			if err := a.reserveLimit(userID, limitKind, cID, booked); err != nil {
+				return nil, err
+			}
+		}
+	}
 	var prev string
 	if last := a.db.GetRow("SELECT record_hash FROM confirmations ORDER BY rowid DESC LIMIT 1"); last != nil {
 		prev = last.Str("record_hash")
@@ -446,12 +487,15 @@ func (a *App) createConfirmation(userID, walletID, quoteID, rawIntent, symbol, s
 		q.Int("slippage_bps"), q.Num("price_impact_pct"), nil, prev, rec, nil, created,
 		nil, nil, nil, nil, nil, pv)
 	if err != nil {
+		a.releaseSwapBooking(cID, booked)
 		return nil, err
 	}
 	if _, err := exec("UPDATE quotes SET consumed_at=? WHERE id=?", created, quoteID); err != nil {
+		a.releaseSwapBooking(cID, booked)
 		return nil, err
 	}
 	if err := commit(); err != nil {
+		a.releaseSwapBooking(cID, booked)
 		return nil, err
 	}
 	if superseded != nil {
@@ -462,6 +506,9 @@ func (a *App) createConfirmation(userID, walletID, quoteID, rawIntent, symbol, s
 	payload := O(F("quoteId", quoteID), F("symbol", symbol), F("side", side))
 	if proposedVia != nil {
 		payload = append(payload, F("proposedVia", proposedVia))
+	}
+	if limitKind != "" {
+		a.reconcileSwapReservations(userID)
 	}
 	AppendAudit(a.db, &cID, &userID, "created", payload)
 	row := a.db.GetRow("SELECT * FROM confirmations WHERE id=?", cID)
@@ -556,6 +603,7 @@ func (a *App) ExecuteConfirmation(confirmationID string) (*Row, error) {
 			ID(), orderRowID, "paper", nil, nil, nil, nil, detail, simJSON, simMode, NowIso())
 		a.db.Run("UPDATE orders SET status='failed' WHERE id=?", orderRowID)
 		a.db.Run("UPDATE confirmations SET status='failed', error_code=?, executed_at=? WHERE id=?", code, NowIso(), cid)
+		a.releaseCopyProposalsFor(cid, code)
 		AppendAudit(a.db, &cid, &uid, "failed", O(F("code", code), F("detail", detail)))
 		failed := a.db.GetRow("SELECT * FROM confirmations WHERE id=?", cid)
 		a.hub.Confirmation(uid, failed)
@@ -568,17 +616,41 @@ func (a *App) ExecuteConfirmation(confirmationID string) (*Row, error) {
 	if q != nil {
 		txB64, hasTx = q.StrOK("transaction_b64")
 	}
-	if !hasTx {
+	// In paper mode the quote is the local fixture and carries no transaction:
+	// there is nothing to simulate and nothing to send, so the credit comes
+	// straight from the amount the fixture quoted. An injected upstream (tests,
+	// the HTTP contract replay) still returns a transaction, and that path keeps
+	// simulating it exactly as before.
+	// The amount-only credit belongs to the local fixture transport and nowhere
+	// else: with a real or injected upstream, a quote without a transaction is
+	// still a quote nobody simulated, and it must not credit anything.
+	if a.execMode() == execModePaper {
+		if v := a.policyOf(q.Str("id")); v == nil || v.Verdict != policyVerdictOK {
+			return fail("POLICY_UNAVAILABLE", "La cotización paper no tiene un veredicto de política vigente", nil, nil)
+		}
+	}
+	simulatedCredit := !hasTx && a.SimulatedUpstream()
+	if !hasTx && !simulatedCredit {
 		return fail("NO_TRANSACTION", "La quote no trajo transacción de Jupiter para simular", nil, nil)
 	}
-	agentSim, err := a.up.Simulate(a.cfg, txB64)
-	if err != nil {
-		return fail("SIMULATION_RPC_ERROR", "La simulación RPC falló: "+errMsg(err), nil, "agent-wallet")
+	agentSim := &SimResult{}
+	creditedSim := &SimResult{}
+	simMode := "fixtures"
+	if simulatedCredit {
+		if strings.TrimSpace(c.Str("quoted_out_atomic")) == "" {
+			return fail("NO_TRANSACTION", "La quote no trae monto a acreditar", nil, nil)
+		}
+		AppendAudit(a.db, &cid, &uid, "simulated_local", O(
+			F("mode", simMode), F("quotedOutAtomic", c.Str("quoted_out_atomic"))))
+	} else {
+		sentSim, err := a.up.Simulate(a.cfg, txB64)
+		if err != nil {
+			return fail("SIMULATION_RPC_ERROR", "La simulación RPC falló: "+errMsg(err), nil, "agent-wallet")
+		}
+		AppendAudit(a.db, &cid, &uid, "simulation_agent_wallet", simAuditPayload(sentSim, "agent-wallet"))
+		agentSim, creditedSim, simMode = sentSim, sentSim, "agent-wallet"
 	}
-	AppendAudit(a.db, &cid, &uid, "simulation_agent_wallet", simAuditPayload(agentSim, "agent-wallet"))
-	creditedSim := agentSim
-	simMode := "agent-wallet"
-	if agentSim.Err != nil {
+	if !simulatedCredit && agentSim.Err != nil {
 		proofOrder, err := a.up.JupiterOrder(c.Str("input_mint"), c.Str("output_mint"), c.Str("amount_in_atomic"), a.cfg.SimulationProofTaker, a.cfg.SlippageBps)
 		if err != nil {
 			return fail("SIMULATION_FAILED", "Sustitución paper falló: "+errMsg(err), simJSONOf(agentSim), "paper-substituted")
@@ -636,6 +708,12 @@ func (a *App) ExecuteConfirmation(confirmationID string) (*Row, error) {
 	simJSON := string(MarshalJS(O(
 		F("err", creditedSim.Err), F("logsTail", tailStrings(creditedSim.Logs, 6)), F("agentWalletErr", agentSim.Err),
 	)))
+	if simulatedCredit {
+		simJSON = string(MarshalJS(O(
+			F("simulated", true), F("priceSource", simulatedPriceSource),
+			F("quotedOutAtomic", c.Str("quoted_out_atomic")),
+		)))
+	}
 	if _, err := tx.Exec("INSERT INTO executions(id,order_id,mode,tx_signature,slot,fee_lamports,actual_out_atomic,error_detail,simulation_json,simulation_mode,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
 		ID(), orderRowID, "paper", nil, slotVal(creditedSim), nil, c.Str("quoted_out_atomic"), nil, simJSON, simMode, ts); err != nil {
 		return nil, err
@@ -652,6 +730,7 @@ func (a *App) ExecuteConfirmation(confirmationID string) (*Row, error) {
 	AppendAudit(a.db, &cid, &uid, "executed", O(F("simulationMode", simMode), F("creditedAtomic", c.Str("quoted_out_atomic"))))
 	executed := a.db.GetRow("SELECT * FROM confirmations WHERE id=?", cid)
 	a.hub.Confirmation(uid, executed)
+	a.afterPaperExecution(executed)
 	return executed, nil
 }
 
@@ -748,14 +827,15 @@ func (a *App) PortfolioFor(userID string) (JObj, error) {
 			pricesObj = append(pricesObj, F(m, price))
 		}
 	}
-	// real on-chain balances of the agent wallet (live RPC, fail-soft)
-	var real JObj
-	solLamports, err := a.up.GetSolBalance(a.cfg, a.cfg.AgentWallet)
-	if err != nil {
-		real = O(F("walletAddress", a.cfg.AgentWallet), F("error", errMsg(err)), F("mode", "real"))
-	} else {
-		tokens, terr := a.up.GetTokenBalances(a.cfg, a.cfg.AgentWallet)
-		if terr != nil {
+	// real on-chain balances of the agent wallet (live RPC, fail-soft). In paper
+	// mode there is no RPC to call, so the block says so instead of carrying an
+	// error nobody can act on — and the route stays fast instead of sitting
+	// through retries and backoff it can never win.
+	real := O(F("walletAddress", a.cfg.AgentWallet), F("mode", "real"), F("available", false), F("reason", "simulated"))
+	if !a.SimulatedUpstream() {
+		if solLamports, err := a.up.GetSolBalance(a.cfg, a.cfg.AgentWallet); err != nil {
+			real = O(F("walletAddress", a.cfg.AgentWallet), F("error", errMsg(err)), F("mode", "real"))
+		} else if tokens, terr := a.up.GetTokenBalances(a.cfg, a.cfg.AgentWallet); terr != nil {
 			real = O(F("walletAddress", a.cfg.AgentWallet), F("error", errMsg(terr)), F("mode", "real"))
 		} else {
 			toks := []any{}
@@ -769,7 +849,13 @@ func (a *App) PortfolioFor(userID string) (JObj, error) {
 			real = O(F("walletAddress", a.cfg.AgentWallet), F("sol", solLamports/1e9), F("tokens", toks), F("mode", "real"))
 		}
 	}
-	return O(
+	return a.portfolioPayload(walletID, bal, positions, pricesObj, mints, prices, real), nil
+}
+
+// portfolioPayload is the response body shared by the online and the simulated
+// paths, so the paper portfolio cannot drift from the live one.
+func (a *App) portfolioPayload(walletID any, bal PaperBalances, positions []any, pricesObj JObj, mints []string, prices map[string]float64, real JObj) JObj {
+	body := O(
 		F("mode", "paper"),
 		F("paperWalletId", walletID),
 		F("paperUsdc", atomicToFloat(bal.USDCAtomic, 6)),
@@ -777,8 +863,12 @@ func (a *App) PortfolioFor(userID string) (JObj, error) {
 		F("positions", positions),
 		F("prices", pricesObj),
 		F("real", real),
-		F("label", "Modo demo paper — precios reales, ejecución simulada"),
-	), nil
+		F("label", "Modo demo paper — precios de referencia simulados, ejecución simulada"),
+	)
+	if a.SimulatedUpstream() {
+		body = append(body, F("priceSource", "fixtures"), F("priceSourceReference", simulatedPriceSource))
+	}
+	return body
 }
 
 // SortedPriceKeys keeps prices object key emission deterministic: JS builds

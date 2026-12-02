@@ -367,9 +367,18 @@ type RegistryCheck struct {
 }
 
 func (u *Upstream) VerifyRegistryToken(mint string) RegistryCheck {
+	rc, _ := u.VerifyRegistryTokenErr(mint)
+	return rc
+}
+
+// VerifyRegistryTokenErr is VerifyRegistryToken keeping the reason it could not
+// answer, so a boot can tell "Jupiter says this mint is not verified" (a real
+// signal, fail closed) from "Jupiter did not answer" (an outage, which must not
+// keep the service down).
+func (u *Upstream) VerifyRegistryTokenErr(mint string) (RegistryCheck, error) {
 	var arr []map[string]any
 	if err := u.getJSON(u.jupiterBase()+"/tokens/v2/search?query="+url.QueryEscape(mint), &arr); err != nil {
-		return RegistryCheck{}
+		return RegistryCheck{}, err
 	}
 	for _, t := range arr {
 		if t["id"] == mint {
@@ -381,10 +390,10 @@ func (u *Upstream) VerifyRegistryToken(mint string) RegistryCheck {
 				i := int(v)
 				rc.Decimals = &i
 			}
-			return rc
+			return rc, nil
 		}
 	}
-	return RegistryCheck{}
+	return RegistryCheck{}, nil
 }
 
 // ---- solana.ts: JSON-RPC with fallback and retries ----
@@ -410,19 +419,27 @@ func (u *Upstream) RPC(cfg *Config, method string, params []any, retries int) (a
 			if err == nil {
 				return res, nil
 			}
+			if isSimulatedRefusal(err) {
+				// Paper mode, by its own definition, has no chain to call: no
+				// backoff and no fallback URL can change that.
+				return nil, simulatedNoChainError("RPC " + method)
+			}
 			lastErr = err
 			if retryable {
 				time.Sleep(time.Duration(700*(i+1)) * time.Millisecond)
 				continue
 			}
 			if apiErr, ok := err.(*ApiError); ok && apiErr.Code == "RPC_ERROR" {
+				if cfg.Env == envStaging {
+					return nil, &ApiError{Code: "RPC_ERROR", Msg: "devnet RPC rejected the request", Status: 502}
+				}
 				return nil, err
 			}
 			time.Sleep(time.Duration(500*(i+1)) * time.Millisecond)
 		}
 	}
 	msg := "sin respuesta"
-	if lastErr != nil {
+	if lastErr != nil && cfg.Env != envStaging {
 		msg = lastErr.Error()
 	}
 	return nil, &ApiError{Code: "RPC_UNAVAILABLE", Msg: "RPC " + method + " falló: " + msg, Status: 502}
@@ -470,12 +487,33 @@ type SimResult struct {
 	Logs          []string
 	UnitsConsumed *float64
 	Slot          *float64
+	Accounts      map[string]SimAccount
+}
+
+// SimAccount is the post-execution state of one account a simulation watched.
+// TokenAmount is empty for accounts that are not token accounts.
+type SimAccount struct {
+	Owner       string
+	TokenAmount string
 }
 
 func (u *Upstream) Simulate(cfg *Config, txB64 string) (*SimResult, error) {
-	result, err := u.RPC(cfg, "simulateTransaction", []any{txB64, O(
-		F("sigVerify", false), F("replaceRecentBlockhash", true), F("encoding", "base64"),
-	)}, 4)
+	return u.SimulateAccounts(cfg, txB64, nil)
+}
+
+// SimulateAccounts simulates a transaction and asks the cluster for the
+// post-execution state of the given accounts, which is what turns a simulation
+// into balance deltas the policy can judge.
+func (u *Upstream) SimulateAccounts(cfg *Config, txB64 string, accounts []string) (*SimResult, error) {
+	opts := O(F("sigVerify", false), F("replaceRecentBlockhash", true), F("encoding", "base64"))
+	if len(accounts) > 0 {
+		addrs := []any{}
+		for _, key := range accounts {
+			addrs = append(addrs, key)
+		}
+		opts = append(opts, F("accounts", O(F("encoding", "jsonParsed"), F("addresses", addrs))))
+	}
+	result, err := u.RPC(cfg, "simulateTransaction", []any{txB64, opts}, 4)
 	if err != nil {
 		return nil, err
 	}
@@ -493,6 +531,24 @@ func (u *Upstream) Simulate(cfg *Config, txB64 string) (*SimResult, error) {
 			if units, ok := ObjGet(v, "unitsConsumed").(float64); ok {
 				f := units
 				out.UnitsConsumed = &f
+			}
+			if list, ok := ObjGet(v, "accounts").([]any); ok && len(list) == len(accounts) {
+				out.Accounts = map[string]SimAccount{}
+				for i, item := range list {
+					acc, ok := item.(JObj)
+					if !ok {
+						continue
+					}
+					data, _ := ObjGet(acc, "data").(JObj)
+					parsed, _ := ObjGet(data, "parsed").(JObj)
+					info, _ := ObjGet(parsed, "info").(JObj)
+					owner, _ := ObjGet(info, "owner").(string)
+					amount := ""
+					if ta, ok := ObjGet(info, "tokenAmount").(JObj); ok {
+						amount, _ = ObjGet(ta, "amount").(string)
+					}
+					out.Accounts[accounts[i]] = SimAccount{Owner: owner, TokenAmount: amount}
+				}
 			}
 		}
 		if ctx, ok := ObjGet(obj, "context").(JObj); ok {

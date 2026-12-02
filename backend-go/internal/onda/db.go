@@ -255,7 +255,7 @@ func OpenDb(path string, cfg *Config) (*DB, error) {
 	}
 }
 
-const requiredObjects = "users,sessions,wallets,quotes,confirmations,orders,executions,paper_ledger,one_pending_per_user,one_execution_per_order,one_connected_wallet_per_address,audit_log,mcp_tokens,oauth_clients,oauth_grants,oauth_codes,oauth_tokens,demo_users"
+const requiredObjects = "users,sessions,wallets,quotes,confirmations,orders,executions,paper_ledger,one_pending_per_user,one_execution_per_order,one_connected_wallet_per_address,one_owner_per_wallet_address,audit_log,mcp_tokens,oauth_clients,oauth_grants,oauth_codes,oauth_tokens,demo_users"
 
 func (db *DB) initSchema() error {
 	existing := map[string]bool{}
@@ -296,7 +296,7 @@ func (db *DB) initSchema() error {
 	if cols, err := db.tableCols("quotes"); err == nil {
 		_, hasGasColumns = cols["gas_total_lamports"]
 	}
-	if allPresent && hasProposedVia && hasGasColumns {
+	if allPresent && hasProposedVia && hasGasColumns && hasAccountSchema(db) {
 		return nil
 	}
 	stmts := []string{
@@ -318,10 +318,55 @@ func (db *DB) initSchema() error {
 		`CREATE TABLE IF NOT EXISTS oauth_codes(code_hash TEXT PRIMARY KEY,client_id TEXT NOT NULL,user_id TEXT NOT NULL,redirect_uri TEXT NOT NULL,code_challenge TEXT NOT NULL,scopes TEXT NOT NULL,resource TEXT NOT NULL,expires_at TEXT NOT NULL,used_at TEXT,grant_id TEXT)`,
 		`CREATE TABLE IF NOT EXISTS oauth_tokens(token_hash TEXT PRIMARY KEY,grant_id TEXT NOT NULL,kind TEXT NOT NULL,expires_at TEXT NOT NULL,used_at TEXT)`,
 		`CREATE TABLE IF NOT EXISTS demo_users(user_id TEXT PRIMARY KEY,expires_at TEXT NOT NULL,created_at TEXT NOT NULL)`,
+		// E1 accounts (migration 0004 on PostgreSQL, mirrored here).
+		`CREATE TABLE IF NOT EXISTS auth_tokens(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,kind TEXT NOT NULL,token_hash TEXT UNIQUE NOT NULL,expires_at TEXT NOT NULL,used_at TEXT,created_at TEXT NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS login_attempts(id TEXT PRIMARY KEY,user_key TEXT NOT NULL,ip TEXT NOT NULL,attempted_at TEXT NOT NULL,ok INTEGER NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS daily_limit_usage(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,kind TEXT NOT NULL,amount_usd REAL NOT NULL,state TEXT NOT NULL,ref_id TEXT NOT NULL,day_utc TEXT NOT NULL,created_at TEXT NOT NULL,UNIQUE(user_id,ref_id))`,
+		`CREATE INDEX IF NOT EXISTS login_attempts_lookup ON login_attempts(user_key,attempted_at)`,
+		`CREATE INDEX IF NOT EXISTS daily_limit_usage_user_day ON daily_limit_usage(user_id,day_utc)`,
+		// E2 wallet binding with proof of possession (migration 0005 on PostgreSQL).
+		`CREATE TABLE IF NOT EXISTS wallet_challenges(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,address TEXT NOT NULL,network TEXT NOT NULL,nonce_hash TEXT UNIQUE NOT NULL,message TEXT NOT NULL,origin TEXT NOT NULL,expires_at TEXT NOT NULL,used_at TEXT,created_at TEXT NOT NULL)`,
+		`CREATE INDEX IF NOT EXISTS wallet_challenges_user ON wallet_challenges(user_id,created_at)`,
+		// E3 receiving: the address book and the deposits already classified
+		// (migration 0006 on PostgreSQL).
+		`CREATE TABLE IF NOT EXISTS address_book(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,address TEXT NOT NULL,label TEXT NOT NULL,network TEXT NOT NULL,created_at TEXT NOT NULL,last_used_at TEXT,UNIQUE(user_id,address,network))`,
+		`CREATE TABLE IF NOT EXISTS deposit_events(id TEXT PRIMARY KEY,wallet_id TEXT NOT NULL,signature TEXT NOT NULL,mint TEXT NOT NULL,amount_atomic TEXT NOT NULL,slot INTEGER,block_time TEXT,seen_at TEXT NOT NULL,UNIQUE(wallet_id,signature,mint))`,
+		// E3 transferring: one confirmation kind (swap or transfer) and the
+		// transfer row that carries its idempotency key and signature.
+		// confirmations.kind is added by the migration below when it is missing.
+		`CREATE TABLE IF NOT EXISTS transfers(id TEXT PRIMARY KEY,confirmation_id TEXT UNIQUE NOT NULL,user_id TEXT NOT NULL,wallet_id TEXT NOT NULL,client_transfer_id TEXT NOT NULL,mint TEXT NOT NULL,amount_atomic TEXT NOT NULL,amount_usd REAL NOT NULL,to_address TEXT NOT NULL,to_known INTEGER NOT NULL,transaction_b64 TEXT,signature_intent TEXT,state TEXT NOT NULL,error_code TEXT,created_at TEXT NOT NULL,UNIQUE(user_id,client_transfer_id))`,
+		`CREATE INDEX IF NOT EXISTS transfers_user ON transfers(user_id,created_at)`,
+		`CREATE INDEX IF NOT EXISTS transfers_destination ON transfers(user_id,to_address,state)`,
+		// E4 catalog and transaction policy verdicts (migration 0008 on
+		// PostgreSQL).
+		`CREATE TABLE IF NOT EXISTS asset_catalog(version TEXT NOT NULL,mint TEXT NOT NULL,symbol TEXT NOT NULL,decimals INTEGER NOT NULL,tradable INTEGER NOT NULL,sellable INTEGER NOT NULL,source TEXT NOT NULL,PRIMARY KEY(version,mint))`,
+		`CREATE TABLE IF NOT EXISTS quote_policy(quote_id TEXT PRIMARY KEY,verdict TEXT NOT NULL,reasons TEXT NOT NULL,programs TEXT NOT NULL,deltas TEXT NOT NULL,simulated_at TEXT NOT NULL)`,
+		// E5 social paper (migration 0009 on PostgreSQL): a profile per user, the
+		// friend graph, blocks, one-way follows and the copy subscriptions with
+		// the proposals a leader generates for each follower.
+		`CREATE TABLE IF NOT EXISTS profiles(user_id TEXT PRIMARY KEY,handle_normalized TEXT NOT NULL UNIQUE,display_name TEXT NOT NULL,visibility TEXT NOT NULL DEFAULT 'private',hide_amounts INTEGER NOT NULL DEFAULT 1,updated_at TEXT NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS friend_edges(id TEXT PRIMARY KEY,user_a TEXT NOT NULL,user_b TEXT NOT NULL,state TEXT NOT NULL,requested_by TEXT NOT NULL,created_at TEXT NOT NULL,CHECK(user_a < user_b))`,
+		`CREATE INDEX IF NOT EXISTS friend_edges_user_a ON friend_edges(user_a)`,
+		`CREATE INDEX IF NOT EXISTS friend_edges_user_b ON friend_edges(user_b)`,
+		`CREATE TABLE IF NOT EXISTS follows(follower_id TEXT NOT NULL,leader_id TEXT NOT NULL,created_at TEXT NOT NULL,PRIMARY KEY(follower_id,leader_id))`,
+		// E5b blocking (migration 0010 on PostgreSQL). A block in either
+		// direction makes the two users invisible to each other.
+		`CREATE TABLE IF NOT EXISTS blocks(user_id TEXT NOT NULL,blocked_user_id TEXT NOT NULL,created_at TEXT NOT NULL,PRIMARY KEY(user_id,blocked_user_id))`,
+		`CREATE INDEX IF NOT EXISTS blocks_blocked ON blocks(blocked_user_id)`,
+		`CREATE TABLE IF NOT EXISTS copy_subscriptions(id TEXT PRIMARY KEY,follower_id TEXT NOT NULL,leader_id TEXT NOT NULL,cap_usd REAL NOT NULL,state TEXT NOT NULL,created_at TEXT NOT NULL,UNIQUE(follower_id,leader_id))`,
+		`CREATE TABLE IF NOT EXISTS copy_proposals(id TEXT PRIMARY KEY,subscription_id TEXT NOT NULL,leader_confirmation_id TEXT,follower_confirmation_id TEXT,reserved_usd REAL NOT NULL,state TEXT NOT NULL,created_at TEXT NOT NULL,expires_at TEXT)`,
+		`CREATE INDEX IF NOT EXISTS copy_proposals_subscription ON copy_proposals(subscription_id)`,
 	}
 	for _, s := range stmts {
 		if _, err := db.Exec(s); err != nil {
 			return err
+		}
+	}
+	if cols, err := db.tableCols("confirmations"); err == nil {
+		if _, ok := cols["kind"]; !ok {
+			if _, err := db.Exec("ALTER TABLE confirmations ADD COLUMN kind TEXT NOT NULL DEFAULT 'swap'"); err != nil {
+				return err
+			}
 		}
 	}
 	if !hasProposedVia {
@@ -331,6 +376,44 @@ func (db *DB) initSchema() error {
 			if err != nil {
 				return err
 			}
+		}
+	}
+	if cols, err := db.tableCols("users"); err == nil {
+		for _, col := range [][2]string{
+			{"email_verified_at", "TEXT"}, {"handle", "TEXT"}, {"handle_normalized", "TEXT"},
+			{"mfa_secret", "TEXT"}, {"mfa_activated_at", "TEXT"}, {"deleted_at", "TEXT"},
+		} {
+			if _, ok := cols[col[0]]; ok {
+				continue
+			}
+			if _, err := db.Exec("ALTER TABLE users ADD COLUMN " + col[0] + " " + col[1]); err != nil {
+				return err
+			}
+		}
+		// The wallet binding columns and their partial index take the same path.
+		if wcols, err := db.tableCols("wallets"); err == nil {
+			for _, col := range [][2]string{{"bound_at", "TEXT"}, {"unbound_at", "TEXT"}} {
+				if _, ok := wcols[col[0]]; ok {
+					continue
+				}
+				if _, err := db.Exec("ALTER TABLE wallets ADD COLUMN " + col[0] + " " + col[1]); err != nil {
+					return err
+				}
+			}
+			if _, err := db.Exec("CREATE UNIQUE INDEX IF NOT EXISTS one_active_wallet_per_address ON wallets(user_id,solana_address) WHERE solana_address IS NOT NULL AND unbound_at IS NULL"); err != nil {
+				return err
+			}
+			// One address has one owner: the daily cap is per user, so two
+			// accounts sharing a wallet would each get a fresh cap over the same
+			// funds. It lives here because it needs the unbound_at column.
+			if _, err := db.Exec("CREATE UNIQUE INDEX IF NOT EXISTS one_owner_per_wallet_address ON wallets(solana_address) WHERE solana_address IS NOT NULL AND unbound_at IS NULL"); err != nil {
+				return fmt.Errorf("una misma dirección está atada por más de una cuenta: desvinculá las duplicadas y volvé a abrir: %w", err)
+			}
+		}
+		// The unique index needs handle_normalized, so it is created after the
+		// columns exist (a fresh file and an upgraded one take the same path).
+		if _, err := db.Exec("CREATE UNIQUE INDEX IF NOT EXISTS users_handle_unique ON users(handle_normalized) WHERE deleted_at IS NULL"); err != nil {
+			return err
 		}
 	}
 	if !hasGasColumns {
@@ -397,6 +480,34 @@ func (r *Row) StrOK(col string) (string, bool) {
 		return "", false
 	}
 	return r.Str(col), true
+}
+
+// Bool reads a column that SQLite stores as INTEGER 0/1 and PostgreSQL as
+// BOOLEAN, so a flag survives the dialect instead of silently reading false.
+func (r *Row) Bool(col string) bool {
+	switch v := r.Get(col).(type) {
+	case bool:
+		return v
+	case int64:
+		return v != 0
+	case int:
+		return v != 0
+	case float64:
+		return v != 0
+	case []byte:
+		return boolFromText(string(v))
+	case string:
+		return boolFromText(v)
+	}
+	return false
+}
+
+func boolFromText(s string) bool {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "1", "true", "t":
+		return true
+	}
+	return false
 }
 
 func (r *Row) Num(col string) float64 {
@@ -585,3 +696,32 @@ func verifyAuditChainRows(rows []*Row) bool {
 
 var _ = errors.Is
 var _ = hex.EncodeToString
+
+// hasAccountSchema reports whether the E1 objects exist, so an existing SQLite
+// file created before this release still runs the statement block that adds
+// them instead of skipping it.
+func hasAccountSchema(db *DB) bool {
+	for _, t := range []string{"auth_tokens", "login_attempts", "daily_limit_usage"} {
+		if db.GetRow("SELECT name FROM sqlite_master WHERE type='table' AND name=?", t) == nil {
+			return false
+		}
+	}
+	cols, err := db.tableCols("users")
+	if err != nil {
+		return false
+	}
+	if db.GetRow("SELECT name FROM sqlite_master WHERE type='table' AND name='wallet_challenges'") == nil {
+		return false
+	}
+	if wcols, err := db.tableCols("wallets"); err == nil {
+		if _, ok := wcols["unbound_at"]; !ok {
+			return false
+		}
+	}
+	for _, c := range []string{"email_verified_at", "handle_normalized", "mfa_secret", "deleted_at"} {
+		if _, ok := cols[c]; !ok {
+			return false
+		}
+	}
+	return true
+}

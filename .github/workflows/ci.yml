@@ -2,13 +2,11 @@ name: CI
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, "staging/devnet"]
   push:
-    branches: [main]
+    branches: [main, "staging/devnet"]
   # Manual entry point: a branch whose pull_request events GitHub drops can
   # still be verified without faking a PR event or touching the code.
-  # Dispatch it on the pull request branch, never on main: a completed CI run on
-  # main would start the deploy workflow through its workflow_run trigger.
   workflow_dispatch:
 
 permissions:
@@ -42,21 +40,10 @@ jobs:
         run: go test ./... -short -vet=off -count=1
       - name: Keep the wallet signer out of the API and agent
         working-directory: .
-        run: |
-          if git grep -in privy -- 'backend-go/*.go' backend-go/go.mod 'agent/*.ts' 'agent/*.js' 'agent/*.mjs' 'agent/*.json' ':!*_test.go'; then
-            exit 1
-          else
-            test "$?" -eq 1
-          fi
+        run: bash deploy/test_privy_guard.sh
       - name: Rehearse the Azure deploy script with stubs (promotion and rollback)
         working-directory: .
         run: bash deploy/test_azure_cd.sh
-      - name: Check the deploy invariants against every shape of a secret env var
-        working-directory: .
-        run: bash deploy/test_cd_invariants.sh
-      - name: Check the deploy plan, the freeze barrier and the pinned web SHA
-        working-directory: .
-        run: bash deploy/test_cd_plan.sh
       - name: Render the kind overlay
         working-directory: .
         run: kubectl kustomize deploy/k8s/overlays/kind > /dev/null

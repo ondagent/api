@@ -1,254 +1,673 @@
 {
-  "apiVersion": "0.14.0",
+  "apiVersion": "0.26.4",
   "mcpContractVersion": "1.0.0",
   "routes": [
     {
       "method": "GET",
       "path": "/.well-known/oauth-authorization-server",
       "auth": "public",
-      "flag": "MCP_OAUTH_ENABLED"
+      "flag": "MCP_OAUTH_ENABLED",
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "GET",
       "path": "/.well-known/oauth-protected-resource",
       "auth": "public",
-      "flag": "MCP_OAUTH_ENABLED"
+      "flag": "MCP_OAUTH_ENABLED",
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "GET",
       "path": "/.well-known/oauth-protected-resource/mcp",
       "auth": "public",
-      "flag": "MCP_OAUTH_ENABLED"
+      "flag": "MCP_OAUTH_ENABLED",
+      "stability": "stable",
+      "implemented": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/address-book",
+      "auth": "session",
+      "flag": "FEATURE_TRANSFERS",
+      "stability": "stable",
+      "implemented": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/address-book",
+      "auth": "session",
+      "flag": "FEATURE_TRANSFERS",
+      "stability": "stable",
+      "implemented": true
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/address-book/{id}",
+      "auth": "session",
+      "flag": "FEATURE_TRANSFERS",
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "GET",
       "path": "/api/v1/assets",
-      "auth": "public"
+      "auth": "public",
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "GET",
       "path": "/api/v1/assets/{symbol}",
-      "auth": "public"
+      "auth": "public",
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "POST",
       "path": "/api/v1/auth/login",
-      "auth": "public"
+      "auth": "public",
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "POST",
       "path": "/api/v1/auth/logout",
-      "auth": "session"
+      "auth": "session",
+      "stability": "stable",
+      "implemented": true
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/auth/mfa/totp",
+      "auth": "session",
+      "flag": "FEATURE_ACCOUNT_V2",
+      "stability": "stable",
+      "implemented": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/mfa/totp",
+      "auth": "session",
+      "flag": "FEATURE_ACCOUNT_V2",
+      "stability": "stable",
+      "implemented": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/password/forgot",
+      "auth": "public",
+      "flag": "FEATURE_ACCOUNT_V2",
+      "stability": "stable",
+      "implemented": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/password/reset",
+      "auth": "public",
+      "flag": "FEATURE_ACCOUNT_V2",
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "POST",
       "path": "/api/v1/auth/register",
-      "auth": "public"
+      "auth": "public",
+      "stability": "stable",
+      "implemented": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/resend-verification",
+      "auth": "session",
+      "flag": "FEATURE_ACCOUNT_V2",
+      "stability": "stable",
+      "implemented": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/verify-email",
+      "auth": "public",
+      "flag": "FEATURE_ACCOUNT_V2",
+      "stability": "stable",
+      "implemented": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/catalog",
+      "auth": "public",
+      "flag": "FEATURE_SWAPS_GENERIC",
+      "stability": "unstable",
+      "implemented": false,
+      "stage": "E4"
     },
     {
       "method": "POST",
       "path": "/api/v1/chat/message",
-      "auth": "session"
+      "auth": "session",
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "GET",
       "path": "/api/v1/confirmations/{id}",
-      "auth": "session"
+      "auth": "session",
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "POST",
       "path": "/api/v1/confirmations/{id}/confirm",
-      "auth": "session"
+      "auth": "session",
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "POST",
       "path": "/api/v1/confirmations/{id}/present",
-      "auth": "session"
+      "auth": "session",
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "POST",
       "path": "/api/v1/confirmations/{id}/reject",
-      "auth": "session"
+      "auth": "session",
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "POST",
       "path": "/api/v1/confirmations/{id}/submit",
-      "auth": "session"
+      "auth": "session",
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "GET",
       "path": "/api/v1/connected-wallet/balances",
-      "auth": "session"
+      "auth": "session",
+      "stability": "stable",
+      "implemented": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/copy",
+      "auth": "session",
+      "flag": "FEATURE_SOCIAL",
+      "stability": "unstable",
+      "implemented": false,
+      "stage": "E5"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/copy/proposals",
+      "auth": "session",
+      "flag": "FEATURE_SOCIAL",
+      "stability": "unstable",
+      "implemented": false,
+      "stage": "E5"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/copy/{leaderHandle}",
+      "auth": "session",
+      "flag": "FEATURE_SOCIAL",
+      "stability": "unstable",
+      "implemented": false,
+      "stage": "E5"
     },
     {
       "method": "POST",
       "path": "/api/v1/demo/session",
       "auth": "public",
-      "flag": "DEMO_MODE_ENABLED"
+      "flag": "DEMO_MODE_ENABLED",
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "GET",
       "path": "/api/v1/events",
-      "auth": "session"
+      "auth": "session",
+      "stability": "stable",
+      "implemented": true
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/follows/{handle}",
+      "auth": "session",
+      "flag": "FEATURE_SOCIAL",
+      "stability": "unstable",
+      "implemented": false,
+      "stage": "E5"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/follows/{handle}",
+      "auth": "session",
+      "flag": "FEATURE_SOCIAL",
+      "stability": "unstable",
+      "implemented": false,
+      "stage": "E5"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/friends",
+      "auth": "session",
+      "flag": "FEATURE_SOCIAL",
+      "stability": "unstable",
+      "implemented": false,
+      "stage": "E5"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/friends/requests",
+      "auth": "session",
+      "flag": "FEATURE_SOCIAL",
+      "stability": "unstable",
+      "implemented": false,
+      "stage": "E5"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/friends/requests",
+      "auth": "session",
+      "flag": "FEATURE_SOCIAL",
+      "stability": "unstable",
+      "implemented": false,
+      "stage": "E5"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/friends/requests/{id}/accept",
+      "auth": "session",
+      "flag": "FEATURE_SOCIAL",
+      "stability": "unstable",
+      "implemented": false,
+      "stage": "E5"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/friends/requests/{id}/decline",
+      "auth": "session",
+      "flag": "FEATURE_SOCIAL",
+      "stability": "unstable",
+      "implemented": false,
+      "stage": "E5"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/friends/{userId}",
+      "auth": "session",
+      "flag": "FEATURE_SOCIAL",
+      "stability": "unstable",
+      "implemented": false,
+      "stage": "E5"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/me",
+      "auth": "session",
+      "flag": "FEATURE_ACCOUNT_V2",
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "GET",
       "path": "/api/v1/me",
-      "auth": "session"
+      "auth": "session",
+      "stability": "stable",
+      "implemented": true
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/me",
+      "auth": "session",
+      "flag": "FEATURE_ACCOUNT_V2",
+      "stability": "stable",
+      "implemented": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me/export",
+      "auth": "session",
+      "stability": "stable",
+      "implemented": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me/limits",
+      "auth": "session",
+      "stability": "stable",
+      "implemented": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me/visibility",
+      "auth": "session",
+      "flag": "FEATURE_SOCIAL",
+      "stability": "unstable",
+      "implemented": false,
+      "stage": "E5"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/me/visibility",
+      "auth": "session",
+      "flag": "FEATURE_SOCIAL",
+      "stability": "unstable",
+      "implemented": false,
+      "stage": "E5"
     },
     {
       "method": "GET",
       "path": "/api/v1/paper-plan",
       "auth": "session",
-      "flag": "PAPER_PLAN_ENABLED"
+      "flag": "PAPER_PLAN_ENABLED",
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "POST",
       "path": "/api/v1/paper-plan",
       "auth": "session",
-      "flag": "PAPER_PLAN_ENABLED"
+      "flag": "PAPER_PLAN_ENABLED",
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "GET",
       "path": "/api/v1/paper-plan/month",
       "auth": "session",
-      "flag": "PAPER_PLAN_ENABLED"
+      "flag": "PAPER_PLAN_ENABLED",
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "GET",
       "path": "/api/v1/paper-plan/offers",
       "auth": "session",
-      "flag": "PAPER_PLAN_ENABLED"
+      "flag": "PAPER_PLAN_ENABLED",
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "POST",
       "path": "/api/v1/paper-plan/offers/{id}/prepare",
       "auth": "session",
-      "flag": "PAPER_PLAN_ENABLED"
+      "flag": "PAPER_PLAN_ENABLED",
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "GET",
       "path": "/api/v1/paper-plan/revisions",
       "auth": "session",
-      "flag": "PAPER_PLAN_ENABLED"
+      "flag": "PAPER_PLAN_ENABLED",
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "GET",
       "path": "/api/v1/portfolio",
-      "auth": "session"
+      "auth": "session",
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "POST",
       "path": "/api/v1/quotes",
-      "auth": "session"
+      "auth": "session",
+      "stability": "stable",
+      "implemented": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/server-info",
+      "auth": "public",
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "DELETE",
       "path": "/api/v1/settings/mcp-grants/{id}",
-      "auth": "session"
+      "auth": "session",
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "POST",
       "path": "/api/v1/settings/mcp-test",
-      "auth": "session"
+      "auth": "session",
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "GET",
       "path": "/api/v1/settings/mcp-tokens",
-      "auth": "session"
+      "auth": "session",
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "POST",
       "path": "/api/v1/settings/mcp-tokens",
-      "auth": "session"
+      "auth": "session",
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "DELETE",
       "path": "/api/v1/settings/mcp-tokens/{id}",
-      "auth": "session"
+      "auth": "session",
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "POST",
       "path": "/api/v1/settings/mcp-tokens/{id}/revoke",
-      "auth": "session"
+      "auth": "session",
+      "stability": "stable",
+      "implemented": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/settings/sessions",
+      "auth": "session",
+      "flag": "FEATURE_ACCOUNT_V2",
+      "stability": "stable",
+      "implemented": true
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/settings/sessions/{id}",
+      "auth": "session",
+      "flag": "FEATURE_ACCOUNT_V2",
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "GET",
       "path": "/api/v1/transactions",
-      "auth": "session"
+      "auth": "session",
+      "stability": "stable",
+      "implemented": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/transfers",
+      "auth": "session",
+      "flag": "FEATURE_TRANSFERS",
+      "stability": "stable",
+      "implemented": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/transfers/{id}",
+      "auth": "session",
+      "flag": "FEATURE_TRANSFERS",
+      "stability": "stable",
+      "implemented": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/users/{handle}",
+      "auth": "session",
+      "flag": "FEATURE_SOCIAL",
+      "stability": "unstable",
+      "implemented": false,
+      "stage": "E5"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/users/{handle}/portfolio",
+      "auth": "session",
+      "flag": "FEATURE_SOCIAL",
+      "stability": "unstable",
+      "implemented": false,
+      "stage": "E5"
     },
     {
       "method": "GET",
       "path": "/api/v1/wallets",
-      "auth": "session"
+      "auth": "session",
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "POST",
       "path": "/api/v1/wallets",
-      "auth": "session"
+      "auth": "session",
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "POST",
       "path": "/api/v1/wallets/connected",
-      "auth": "session"
+      "auth": "session",
+      "flag": "FEATURE_WALLET_EMBEDDED",
+      "stability": "stable",
+      "implemented": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/wallets/connected/challenge",
+      "auth": "session",
+      "flag": "FEATURE_WALLET_EMBEDDED",
+      "stability": "stable",
+      "implemented": true
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/wallets/{id}",
+      "auth": "session",
+      "flag": "FEATURE_WALLET_EMBEDDED",
+      "stability": "stable",
+      "implemented": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/wallets/{id}/balances",
+      "auth": "session",
+      "flag": "FEATURE_WALLET_EMBEDDED",
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "POST",
       "path": "/api/v1/wallets/{id}/deposit",
-      "auth": "session"
+      "auth": "session",
+      "flag": "FEATURE_WALLET_EMBEDDED",
+      "stability": "stable",
+      "implemented": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/wallets/{id}/deposits",
+      "auth": "session",
+      "flag": "FEATURE_TRANSFERS",
+      "stability": "stable",
+      "implemented": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/wallets/{id}/receive",
+      "auth": "session",
+      "flag": "FEATURE_TRANSFERS",
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "GET",
       "path": "/health",
-      "auth": "public"
+      "auth": "public",
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "DELETE",
       "path": "/mcp",
       "auth": "public",
-      "flag": "MCP_ENABLED"
+      "flag": "MCP_ENABLED",
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "GET",
       "path": "/mcp",
       "auth": "public",
-      "flag": "MCP_ENABLED"
+      "flag": "MCP_ENABLED",
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "POST",
       "path": "/mcp",
       "auth": "bearer",
-      "flag": "MCP_ENABLED"
+      "flag": "MCP_ENABLED",
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "GET",
       "path": "/oauth/authorize",
       "auth": "public",
-      "flag": "MCP_OAUTH_ENABLED"
+      "flag": "MCP_OAUTH_ENABLED",
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "POST",
       "path": "/oauth/authorize/decision",
       "auth": "session",
-      "flag": "MCP_OAUTH_ENABLED"
+      "flag": "MCP_OAUTH_ENABLED",
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "POST",
       "path": "/oauth/register",
       "auth": "public",
-      "flag": "MCP_OAUTH_ENABLED"
+      "flag": "MCP_OAUTH_ENABLED",
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "POST",
       "path": "/oauth/revoke",
       "auth": "public",
-      "flag": "MCP_OAUTH_ENABLED"
+      "flag": "MCP_OAUTH_ENABLED",
+      "stability": "stable",
+      "implemented": true
     },
     {
       "method": "POST",
       "path": "/oauth/token",
       "auth": "public",
-      "flag": "MCP_OAUTH_ENABLED"
+      "flag": "MCP_OAUTH_ENABLED",
+      "stability": "stable",
+      "implemented": true
     }
   ],
   "mcpTools": [

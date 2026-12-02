@@ -10,6 +10,9 @@ import (
 
 func main() {
 	cfg := onda.DefaultConfig()
+	if err := cfg.Validate(); err != nil {
+		log.Fatalf("config rejected: %v", err)
+	}
 	// `onda-api migrate` applies the versioned schema migrations and exits.
 	// Serving never migrates: two replicas would race, so a boot that finds an
 	// unexpected schema version fails closed and says to run this.
@@ -43,7 +46,11 @@ func main() {
 	if err := app.BootCheck(); err != nil {
 		log.Fatalf("%v", err)
 	}
-	fmt.Println("Registry boot check OK (Jupiter verified, fail-closed)")
+	if app.SimulatedUpstream() {
+		fmt.Println("Modo simulado: quotes, órdenes y precios desde fixtures locales; no se consulta Jupiter ni el RPC")
+	} else {
+		fmt.Println("Registry boot check OK (Jupiter verified, fail-closed)")
+	}
 	addr := fmt.Sprintf(":%d", cfg.Port)
 	fmt.Printf("API v%s en %s mode=%s executionEnabled=%v agentMode=%s mcpEnabled=%v\n",
 		cfg.ServerVersion, addr, cfg.ExecutionMode, cfg.ExecutionEnabled, cfg.AgentMode, cfg.MCPEnabled)

@@ -1,7 +1,9 @@
 package onda
 
 import (
+	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -379,38 +381,106 @@ func TestExecutionEnabledFailsClosed(t *testing.T) {
 	}
 }
 
-func TestNoTransactionFailsWithoutDebit(t *testing.T) {
+// TestQuoteWithoutTransactionDoesNotCredit pins the invariant the paper
+// fixture relaxed in BER-40: a quote that carries a signed transaction is the
+// only thing the real path may credit. Here the upstream is the injected
+// fixture transport, not the simulated one, and the quote has a full amount but
+// no transaction — nothing may be written to the ledger.
+func TestQuoteWithoutTransactionDoesNotCredit(t *testing.T) {
 	app, srv, err := ServeTest(t, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer app.Close()
+	if app.SimulatedUpstream() {
+		t.Fatal("este test necesita un transporte inyectado, no el simulado")
+	}
 	user := mkUser(t, srv, "notx@test.dev")
-	// A quote without transaction_b64 (Jupiter quote-only) must not credit.
 	qid := ID()
 	_, _ = app.db.Exec("INSERT INTO quotes(id,user_id,wallet_id,input_mint,output_mint,amount_in_atomic,quoted_out_atomic,min_out_atomic,slippage_bps,price_impact_pct,request_id,transaction_b64,expires_at,consumed_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-		qid, user.id, user.walletID, USDC.Mint, Registry[0].Mint, "10000000", "1300000", "1280500",
+		qid, user.id, user.walletID, USDC.Mint, Registry[0].Mint, "10000000", "1428571", "1400000",
 		50, 0.04, "req-x", nil, isoMs(NowMs()+30000), nil, NowIso())
 	conf, err := app.CreateConfirmation(user.id, user.walletID, qid, "manual", "SPYx", "buy", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	app.db.Run("UPDATE confirmations SET status='pending_confirmation', presented_at=? WHERE id=?", NowIso(), conf.Str("id"))
-	done, err := app.ExecuteConfirmation(conf.Str("id"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if done.Str("status") != "pending_confirmation" && done.Str("status") != "failed" {
-		t.Fatalf("status %q", done.Str("status"))
-	}
-	// executeConfirmation only claims confirmed ones; drive it through the gate.
 	app.db.Run("UPDATE confirmations SET status='confirmed' WHERE id=?", conf.Str("id"))
-	done, err = app.ExecuteConfirmation(conf.Str("id"))
+	done, err := app.ExecuteConfirmation(conf.Str("id"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if done.Str("status") != "failed" || done.Str("error_code") != "NO_TRANSACTION" {
 		t.Fatalf("status %q code %q", done.Str("status"), done.Str("error_code"))
+	}
+	if n := len(app.db.AllRows("SELECT id FROM paper_ledger WHERE confirmation_id=?", conf.Str("id"))); n != 0 {
+		t.Fatalf("una quote sin transacción acreditó %d filas del ledger", n)
+	}
+}
+
+// TestQuoteWithoutTransactionDoesNotCreditOffPaper is the same invariant from
+// the two configurations that do not install the paper fixture, so the
+// guarantee never rests on a single path: with the execution flag on, and with
+// execution off but a real upstream configured.
+func TestQuoteWithoutTransactionDoesNotCreditOffPaper(t *testing.T) {
+	cases := []struct {
+		name   string
+		cfg    func(*Config)
+		up     func(*FixtureUpstream)
+		want   string
+		reason string
+	}{
+		{
+			name: "execution flag on",
+			cfg:  func(c *Config) { c.ExecutionEnabled = true },
+			// This MVP has no real executor, so the outer gate refuses before
+			// the transaction check. Stronger than NO_TRANSACTION, same effect:
+			// nothing is credited.
+			want:   "EXECUTION_NOT_IMPLEMENTED_IN_MVP",
+			reason: "el camino real todavía no ejecuta, así que rechaza antes",
+		},
+		{
+			name: "real upstream configured",
+			cfg:  func(c *Config) { c.ExecutionEnabled = false },
+			up: func(fx *FixtureUpstream) {
+				fx.HTTP = transportFunc(func(*http.Request) (*http.Response, error) {
+					return nil, errors.New("sin red en este test")
+				})
+			},
+			want:   "NO_TRANSACTION",
+			reason: "con upstream real, una quote sin transacción no acredita",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			app, srv, _, err := serveTestWithUpstream(t, tc.cfg, tc.up)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer app.Close()
+			if app.SimulatedUpstream() {
+				t.Fatal("esta configuración no debe instalar el transporte simulado")
+			}
+			user := mkUser(t, srv, "notx-offpaper@test.dev")
+			qid := ID()
+			_, _ = app.db.Exec("INSERT INTO quotes(id,user_id,wallet_id,input_mint,output_mint,amount_in_atomic,quoted_out_atomic,min_out_atomic,slippage_bps,price_impact_pct,request_id,transaction_b64,expires_at,consumed_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+				qid, user.id, user.walletID, USDC.Mint, Registry[0].Mint, "10000000", "1428571", "1400000",
+				50, 0.04, "req-z", nil, isoMs(NowMs()+30000), nil, NowIso())
+			conf, err := app.CreateConfirmation(user.id, user.walletID, qid, "manual", "SPYx", "buy", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			app.db.Run("UPDATE confirmations SET status='confirmed' WHERE id=?", conf.Str("id"))
+			done, err := app.ExecuteConfirmation(conf.Str("id"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if done.Str("status") != "failed" || done.Str("error_code") != tc.want {
+				t.Fatalf("status %q code %q, want failed/%s (%s)", done.Str("status"), done.Str("error_code"), tc.want, tc.reason)
+			}
+			if n := len(app.db.AllRows("SELECT id FROM paper_ledger WHERE confirmation_id=?", conf.Str("id"))); n != 0 {
+				t.Fatalf("una quote sin transacción acreditó %d filas del ledger", n)
+			}
+		})
 	}
 }
 
@@ -495,4 +565,39 @@ func TestRateLimitPerUser(t *testing.T) {
 		t.Fatal("chat rate limit never fired (20/min)")
 	}
 	_ = time.Now
+}
+
+// TestPaperResponsesSaySimulated: una operación paper no toca la cadena, así que
+// la quote, la tarjeta, la confirmation y su confirm lo declaran en la respuesta
+// en vez de dejarlo a la interpretación del cliente.
+func TestPaperResponsesSaySimulated(t *testing.T) {
+	_, srv, err := ServeTest(t, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := mkUser(t, srv, "simulated@test.dev")
+
+	quote := mustParse(t, mustDo(t, srv, "POST", "/api/v1/quotes", `{"symbol":"SPYx","amountUsd":10}`, user.headers()))
+	if v, _ := ObjGet(quote, "simulated").(bool); !v {
+		t.Fatalf("quote paper sin simulated: %s", string(MarshalJS(quote)))
+	}
+	if s := strField(quote, "mode"); s != "paper" {
+		t.Fatalf("quote mode %q", s)
+	}
+
+	chat := mustParse(t, mustDo(t, srv, "POST", "/api/v1/chat/message", `{"message":"Invertí 5 USD en el S&P 500"}`, user.headers()))
+	card, _ := ObjGet(chat, "confirmation").(JObj)
+	if v, _ := ObjGet(card, "simulated").(bool); !v {
+		t.Fatalf("tarjeta paper sin simulated: %s", string(MarshalJS(card)))
+	}
+	confID := strField(card, "id")
+	detail := mustParse(t, mustDo(t, srv, "GET", "/api/v1/confirmations/"+confID, "", user.headers()))
+	if v, _ := ObjGet(detail, "simulated").(bool); !v {
+		t.Fatalf("confirmation paper sin simulated: %s", string(MarshalJS(detail)))
+	}
+	mustDo(t, srv, "POST", "/api/v1/confirmations/"+confID+"/present", "", user.headers())
+	done := mustParse(t, mustDo(t, srv, "POST", "/api/v1/confirmations/"+confID+"/confirm", "", user.headers()))
+	if v, _ := ObjGet(done, "simulated").(bool); !v {
+		t.Fatalf("confirm paper sin simulated: %s", string(MarshalJS(done)))
+	}
 }

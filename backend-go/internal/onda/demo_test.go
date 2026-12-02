@@ -197,7 +197,7 @@ func TestDemoCleanupDeletesUserDataKeepsAudit(t *testing.T) {
 		t.Fatal("audit chain broke across demo cleanup")
 	}
 	// An expired demo session is unauthorized even before the sweeper runs.
-	app.db.Run("INSERT INTO users VALUES('u-exp','exp@demo.onda.invalid','!x',?)", NowIso())
+	app.db.Run("INSERT INTO users(id,email,password_hash,created_at) VALUES('u-exp','exp@demo.onda.invalid','!x',?)", NowIso())
 	app.db.Run("INSERT INTO demo_users VALUES('u-exp',?,?)", isoMs(NowMs()-1000), NowIso())
 	app.db.Run("INSERT INTO sessions VALUES('s-exp','u-exp','csrf',?,?)", isoMs(NowMs()+3600000), NowIso())
 	if st, body := doJSON(t, srv, "GET", "/api/v1/me", "", map[string]string{"cookie": SESSION_COOKIE + "=s-exp"}); st != 401 {

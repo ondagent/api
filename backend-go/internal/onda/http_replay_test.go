@@ -63,9 +63,12 @@ var additiveShadowSteps = map[string]bool{
 	"chat: second buy AAPLx 5":             true,
 	"chat: third buy NVDAx 5 (supersedes)": true,
 	"confirmation: get":                    true,
-	"mcp: tools/call onda_list_assets":     true,
-	"mcp: tools/call onda_get_asset_info":  true,
-	"mcp: tools/call onda_quote_swap":      true,
+	// v0.23.0 publishes `simulated` on every paper swap surface, the confirm
+	// included: the baseline stays as recorded and the new field is additive.
+	"confirmation: confirm (paper execute)": true,
+	"mcp: tools/call onda_list_assets":      true,
+	"mcp: tools/call onda_get_asset_info":   true,
+	"mcp: tools/call onda_quote_swap":       true,
 }
 
 // shadowContains reports whether every field recorded in want is present and
@@ -272,6 +275,11 @@ func TestHTTPContractReplay(t *testing.T) {
 		cfg.PublicBaseURL = "http://onda.test"
 		cfg.RPCURL = "https://rpc.onda.test"
 		cfg.RPCFallback = "https://rpc.onda.test"
+		// The v0.10.1 transcript was recorded before the provisional daily cap
+		// existed and spends more than USD 15 in one session, so it is replayed
+		// with a cap out of the way: this harness pins wire parity, and the cap
+		// has its own tests (limits_test.go, ber36_test.go).
+		cfg.DailyLimitUSD = 1000
 	})
 	if err != nil {
 		t.Fatalf("start app: %v", err)

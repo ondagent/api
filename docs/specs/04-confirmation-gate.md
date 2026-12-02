@@ -30,6 +30,8 @@ Especificar la validación que separa una intención de un movimiento de fondos:
 
 **Decisión: gate dentro del backend.** El agente propone, el backend dispone, el frontend presenta. Esto sigue la línea ya inclinada por el titular del proyecto y es la única opción donde la garantía no depende de que el cliente se comporte.
 
+**Una sola entrada y una sola salida, a propósito.** Una operación de swap se crea sólo de dos maneras —`POST /api/v1/chat/message` con una intención en lenguaje natural, o `POST /api/v1/quotes` con el pedido explícito— y se ejecuta sólo por `present → confirm` (más `submit` cuando el modo es real). No existe ni va a existir una ruta que ejecute un swap directamente, ni `POST /api/v1/swaps`, ni un parámetro `execute:true`: cualquier camino de ejecución alternativo sería un camino que el gate no audita, y la garantía central del producto es que no hay fondos que se muevan sin una confirmation `confirmed` vigente y de ese mismo usuario. La cola de copy (spec 12) sigue la misma regla: la propuesta se confirma por el gate, no por un verbo propio.
+
 ### Máquina de estados
 
 ```mermaid

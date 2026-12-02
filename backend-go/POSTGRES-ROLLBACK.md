@@ -106,6 +106,35 @@ importador), PostgreSQL accesible y **todas las réplicas escritoras detenidas**
 5. **Conmutar** el archivo en el almacenamiento definitivo, tomar un backup nuevo y
    conservar PostgreSQL y el SQLite base sin cambios hasta terminar la observación.
 
+### 5.1 Si además hay que revertir la 0012 (grants)
+
+La `0012_grants` no toca el esquema: concede al rol runtime la matriz de permisos que la app
+necesita. Su `.down` lee `migration_grant_audit` y devuelve **solo** lo que la migración
+concedió, así que un permiso que ya existía antes queda como estaba y no hay privilegios
+colgando. Con escritores detenidos:
+
+```bash
+psql "$DATABASE_URL" \
+  -c "SET onda.app_role = 'onda_app'" \
+  -f backend-go/internal/onda/migrations/postgres/0012_grants.down.sql
+```
+
+Después de un down, `onda-api migrate` la vuelve a aplicar completa (el down borra su fila de
+`schema_migrations`). El ensayo arriba-abajo-arriba con dos roles reales corre en la suite
+PostgreSQL (`pg_grants_test.go`).
+
+**Orden con `0013_grants_quote_policy`:** primero la `0013`, después la `0012`. La `0013` escribe
+su renglón en `migration_grant_audit`, la tabla que crea la `0012`, y el down de la `0012` la
+borra; si se revierte al revés, el down de la `0013` no encuentra el libro y avisa con un
+`NOTICE` en vez de devolver el `UPDATE` de `quote_policy`. La `0013` concede sólo el `UPDATE`
+que necesita el upsert de `quote_policy`:
+
+```bash
+psql "$DATABASE_URL" \
+  -c "SET onda.app_role = 'onda_app'" \
+  -f backend-go/internal/onda/migrations/postgres/0013_grants_quote_policy.down.sql
+```
+
 ## 6. Qué se probó (local, Docker, PostgreSQL 17, datos sintéticos)
 
 - `TestRollbackRoundTrip`: base SQLite creado por la aplicación → import → escrituras reales
