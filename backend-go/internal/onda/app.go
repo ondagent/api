@@ -1032,6 +1032,9 @@ func (a *App) handleConnectedBalances(w http.ResponseWriter, r *http.Request) er
 	if err := a.rateLimit("wallet-balances:"+ctx.userID, 20, 60000); err != nil {
 		return err
 	}
+	if a.SimulatedUpstream() {
+		return simulatedNoChainError("No puedo leer los saldos on-chain de esta dirección")
+	}
 	snapshot, err := a.ConnectedWalletBalances(q)
 	if err != nil {
 		return err
@@ -1103,6 +1106,7 @@ func (a *App) handleCreateQuoteRoute(w http.ResponseWriter, r *http.Request) err
 		F("warning", warning),
 		F("mode", a.execMode()),
 		F("simulated", a.execMode() == execModePaper),
+		F("pricing", pricingJSON(quote, a)),
 		F("gas", quoteGas(quote).JSON()),
 		F("quoteAgeMs", float64(0)),
 	)

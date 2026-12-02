@@ -4,8 +4,10 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // simulated_test.go pins BER-40: the paper swap is a simulation, so it cannot
@@ -191,6 +193,134 @@ func TestPaperQuoteWithoutAmountFailsClosed(t *testing.T) {
 	}
 	if n := len(app.db.AllRows("SELECT id FROM paper_ledger WHERE confirmation_id=?", conf.Str("id"))); n != 0 {
 		t.Fatalf("una quote sin monto acreditó %d filas del ledger", n)
+	}
+}
+
+// TestSimulatedBalanceRoutesReportNoChain: with execution off, the two routes
+// that read the chain cannot answer. They must say so as a mode stating a fact —
+// a stable code, a readable message and no retry storm — instead of an outage
+// or a 500 the UI would paint as a failure.
+func TestSimulatedBalanceRoutesReportNoChain(t *testing.T) {
+	tr := poisonDefaultTransport(t)
+	cfg := DefaultConfig()
+	cfg.FeatureWalletEmbedded = true // the per-wallet balances route lives behind this flag
+	app, err := New(cfg, ":memory:", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	srv := httptest.NewServer(app.Handler())
+	defer srv.Close()
+	user := mkUser(t, srv, "nochain@test.dev")
+
+	agentWallet := app.db.GetRow("SELECT id FROM wallets WHERE user_id=? AND unbound_at IS NULL", user.id)
+	if agentWallet == nil {
+		t.Fatal("sin wallet del agente para probar la ruta")
+	}
+	// The fixture wallet has no on-chain address; give it one so the route gets
+	// past its 404 check and reaches the mode decision under test.
+	app.db.Run("UPDATE wallets SET solana_address=? WHERE id=?",
+		"DbjQkyag5Fnb8tbWe2BFWFAXmYrn6qAWDqk5Uqv2pCcu", agentWallet.Str("id"))
+	cases := []struct{ name, path string }{
+		{"connected wallet", "/api/v1/connected-wallet/balances?address=DbjQkyag5Fnb8tbWe2BFWFAXmYrn6qAWDqk5Uqv2pCcu&network=mainnet"},
+		{"agent wallet", "/api/v1/wallets/" + agentWallet.Str("id") + "/balances"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			started := time.Now()
+			st, body := doJSON(t, srv, "GET", tc.path, "", user.headers())
+			if elapsed := time.Since(started); elapsed > time.Second {
+				t.Fatalf("%s tardó %v: no debe reintentar contra una red que no existe", tc.name, elapsed)
+			}
+			if st != 503 || errCode(body) != "SIMULATED_NO_CHAIN" {
+				t.Fatalf("%s: %d %s", tc.name, st, body)
+			}
+			errObj, _ := ObjGet(mustParse(t, body), "error").(JObj)
+			msg := strField(errObj, "message")
+			if !strings.Contains(msg, "modo paper no consulta la cadena") {
+				t.Fatalf("mensaje poco claro: %q", msg)
+			}
+		})
+	}
+	if n := atomic.LoadInt32(&tr.calls); n != 0 {
+		t.Fatalf("las rutas de saldos salieron a la red: %d llamadas", n)
+	}
+}
+
+// TestPaperPortfolioDeclaresSimulatedChain: the portfolio still answers in paper
+// mode, and the real block declares itself unavailable by design instead of
+// carrying an RPC error nobody can act on.
+func TestPaperPortfolioDeclaresSimulatedChain(t *testing.T) {
+	tr := poisonDefaultTransport(t)
+	app, err := New(DefaultConfig(), ":memory:", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	srv := httptest.NewServer(app.Handler())
+	defer srv.Close()
+	user := mkUser(t, srv, "portfolio-sim@test.dev")
+	confID := proposedSwap(t, srv, user, "10")
+	mustDo(t, srv, "POST", "/api/v1/confirmations/"+confID+"/present", "", user.headers())
+	mustDo(t, srv, "POST", "/api/v1/confirmations/"+confID+"/confirm", "", user.headers())
+
+	payload := mustParse(t, mustDo(t, srv, "GET", "/api/v1/portfolio", "", user.headers()))
+	if got := strField(payload, "priceSource"); got != "fixtures" {
+		t.Fatalf("priceSource %q, want fixtures", got)
+	}
+	real, _ := ObjGet(payload, "real").(JObj)
+	if real == nil {
+		t.Fatalf("sin bloque real: %s", string(MarshalJS(payload)))
+	}
+	if available, ok := ObjGet(real, "available").(bool); !ok || available {
+		t.Fatalf("el bloque real debería declararse no disponible: %s", string(MarshalJS(real)))
+	}
+	if reason := strField(real, "reason"); reason != "simulated" {
+		t.Fatalf("reason %q, want simulated", reason)
+	}
+	if _, hasErr := ObjGet(real, "error").(string); hasErr {
+		t.Fatal("el bloque real no debe acarrear un error de RPC en modo simulado")
+	}
+	if n := atomic.LoadInt32(&tr.calls); n != 0 {
+		t.Fatalf("el portafolio paper salió a la red: %d llamadas", n)
+	}
+}
+
+// TestPaperQuoteExposesPricing: a paper quote carries the fixture price it used
+// and where it comes from, so the product does not have to invent a price.
+func TestPaperQuoteExposesPricing(t *testing.T) {
+	poisonDefaultTransport(t)
+	app, err := New(DefaultConfig(), ":memory:", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	srv := httptest.NewServer(app.Handler())
+	defer srv.Close()
+	user := mkUser(t, srv, "quote-pricing@test.dev")
+
+	payload := mustParse(t, mustDo(t, srv, "POST", "/api/v1/quotes", `{"symbol":"SPYx","amountUsd":10}`, user.headers()))
+	if simulated, ok := ObjGet(payload, "simulated").(bool); !ok || !simulated {
+		t.Fatalf("la quote paper debería decir simulated: %s", string(MarshalJS(payload)))
+	}
+	pricing, _ := ObjGet(payload, "pricing").(JObj)
+	if pricing == nil {
+		t.Fatalf("la quote paper no expone el precio usado: %s", string(MarshalJS(payload)))
+	}
+	if src := strField(pricing, "source"); src != "fixtures" {
+		t.Fatalf("pricing.source %q, want fixtures", src)
+	}
+	if pair := strField(pricing, "pair"); pair != "USDC/SPYx" {
+		t.Fatalf("pricing.pair %q, want USDC/SPYx", pair)
+	}
+	if out := numField(pricing, "outputPriceUsd"); out != 700 {
+		t.Fatalf("pricing.outputPriceUsd %v, want 700", out)
+	}
+	if in := numField(pricing, "inputPriceUsd"); in != 1 {
+		t.Fatalf("pricing.inputPriceUsd %v, want 1", in)
+	}
+	if ref := strField(pricing, "reference"); !strings.Contains(ref, "no son datos de mercado") {
+		t.Fatalf("la referencia debe aclarar que no es dato de mercado: %q", ref)
 	}
 }
 

@@ -3,6 +3,7 @@ package onda
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
@@ -133,6 +134,29 @@ func simulatedOrder(inMint, outMint, amountAtomic string, slippageBps int64) (ma
 // the network.
 type simulatedTransport struct{}
 
+// simulatedRefusalError is the sentinel every off-fixture request gets in paper
+// mode. It is typed so callers can tell "paper mode has no chain" from "the
+// chain did not answer": the first is a mode stating a fact, the second is an
+// outage, and they must not look the same to a client or retry the same way.
+type simulatedRefusalError struct{ host, path string }
+
+func (e *simulatedRefusalError) Error() string {
+	return fmt.Sprintf("modo simulado: el modo paper no consulta la red (%s%s)", e.host, e.path)
+}
+
+func isSimulatedRefusal(err error) bool {
+	var refusal *simulatedRefusalError
+	return errors.As(err, &refusal)
+}
+
+// simulatedNoChainError is the client-facing answer for a route that needs live
+// chain data while the app runs on fixtures. It is deliberately an informational
+// state, not an outage: nothing is broken and retrying changes nothing.
+func simulatedNoChainError(what string) *ApiError {
+	return makeErr("SIMULATED_NO_CHAIN",
+		what+": el modo paper no consulta la cadena, así que este dato requiere ejecución habilitada", 503)
+}
+
 func (simulatedTransport) Do(req *http.Request) (*http.Response, error) {
 	path := req.URL.Path
 	switch {
@@ -154,7 +178,26 @@ func (simulatedTransport) Do(req *http.Request) (*http.Response, error) {
 		}
 		return jsonResponse(200, prices)
 	}
-	return nil, fmt.Errorf("modo simulado: sin acceso a %s%s (el swap paper usa fixtures locales)", req.URL.Host, path)
+	return nil, &simulatedRefusalError{host: req.URL.Host, path: path}
+}
+
+// simulatedPricing is the pricing disclosure of a paper quote: which fixture
+// price was used for each side of the pair and where it comes from. The product
+// should not have to guess a price the backend already applied.
+func simulatedPricing(inMint, outMint string) (JObj, bool) {
+	inPrice, okIn := simulatedPrice(inMint)
+	outPrice, okOut := simulatedPrice(outMint)
+	inTok, outTok := ByMint(inMint), ByMint(outMint)
+	if !okIn || !okOut || inTok == nil || outTok == nil {
+		return nil, false
+	}
+	return O(
+		F("source", "fixtures"),
+		F("reference", simulatedPriceSource),
+		F("pair", inTok.Symbol+"/"+outTok.Symbol),
+		F("inputPriceUsd", inPrice),
+		F("outputPriceUsd", outPrice),
+	), true
 }
 
 func jsonResponse(status int, body any) (*http.Response, error) {
