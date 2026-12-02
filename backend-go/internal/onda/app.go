@@ -279,6 +279,17 @@ func (a *App) Handler() http.Handler {
 		register("POST /api/v1/transfers", a.wrapErr(a.handleCreateTransfer))
 		register("GET /api/v1/transfers/{id}", a.wrapErr(a.handleGetTransfer))
 	}
+	if a.cfg.FeatureSocial {
+		register("PATCH /api/v1/me/visibility", a.wrapErr(a.handleSetVisibility))
+		register("POST /api/v1/friends/requests", a.wrapErr(a.handleFriendRequest))
+		register("POST /api/v1/friends/requests/{id}/accept", a.wrapErr(a.handleFriendAccept))
+		register("POST /api/v1/friends/requests/{id}/decline", a.wrapErr(a.handleFriendDecline))
+		register("DELETE /api/v1/friends/{userId}", a.wrapErr(a.handleFriendRemove))
+		register("GET /api/v1/users/{handle}", a.wrapErr(a.handleGetProfile))
+		register("GET /api/v1/users/{handle}/portfolio", a.wrapErr(a.handleGetPortfolio))
+		register("POST /api/v1/follows/{handle}", a.wrapErr(a.handleFollow))
+		register("DELETE /api/v1/follows/{handle}", a.wrapErr(a.handleUnfollow))
+	}
 	register("POST /api/v1/quotes", a.wrapErr(a.handleCreateQuoteRoute))
 	register("POST /api/v1/chat/message", a.wrapErr(a.handleChat))
 	register("POST /api/v1/confirmations/{id}/present", a.wrapErr(a.handlePresent))

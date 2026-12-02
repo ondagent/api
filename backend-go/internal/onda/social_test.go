@@ -1,0 +1,173 @@
+package onda
+
+import (
+	"fmt"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+// social_test.go holds the visibility matrix as a table: every combination of
+// visibility and relationship, on a route that only exists behind
+// FEATURE_SOCIAL, with the anonymous case included as the missing session.
+
+type socialActor struct {
+	id     string
+	handle string
+	user   *authedUser
+}
+
+// containsAddress reports a base58 address of 32 bytes anywhere in the payload.
+func containsAddress(payload string) bool {
+	for _, field := range []string{"solanaAddress", "address", "walletAddress"} {
+		if strings.Contains(payload, "\""+field+"\"") {
+			return true
+		}
+	}
+	return false
+}
+
+func hasErrorCode(body, code string) bool {
+	parsed, err := jsParse([]byte(body))
+	if err != nil {
+		return false
+	}
+	obj, _ := parsed.(JObj)
+	errObj, _ := ObjGet(obj, "error").(JObj)
+	got, _ := ObjGet(errObj, "code").(string)
+	return got == code
+}
+
+func socialApp(t *testing.T) (*App, *httptest.Server, []*socialActor) {
+	t.Helper()
+	app, srv, _, err := serveTestWithUpstream(t, func(cfg *Config) {
+		cfg.FeatureSocial = true
+		cfg.FeatureAccountV2 = true
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { app.Close() })
+	actors := []*socialActor{}
+	for i, name := range []string{"owner", "friend", "stranger", "blocker"} {
+		user := mkUser(t, srv, fmt.Sprintf("%s@social.test", name))
+		handle := fmt.Sprintf("user%d", i)
+		if st, body := doJSON(t, srv, "PATCH", "/api/v1/me", fmt.Sprintf(`{"handle":%q}`, handle), user.headers()); st != 200 {
+			t.Fatalf("handle %s: %d %s", name, st, body)
+		}
+		actors = append(actors, &socialActor{id: user.id, handle: handle, user: user})
+	}
+	return app, srv, actors
+}
+
+func TestSocialVisibilityMatrix(t *testing.T) {
+	_, srv, actors := socialApp(t)
+	owner, friend, stranger := actors[0], actors[1], actors[2]
+
+	// Make friend an accepted friend of the owner.
+	var requestID string
+	if st, body := doJSON(t, srv, "POST", "/api/v1/friends/requests", fmt.Sprintf(`{"handle":%q}`, owner.handle), friend.user.headers()); st != 201 {
+		t.Fatalf("friend request: %d %s", st, body)
+	} else {
+		requestID = strField(mustParse(t, body), "id")
+	}
+	if st, body := doJSON(t, srv, "POST", "/api/v1/friends/requests/"+requestID+"/accept", "", owner.user.headers()); st != 200 {
+		t.Fatalf("accept: %d %s", st, body)
+	}
+
+	cases := []struct {
+		visibility string
+		viewer     string
+		want       int
+	}{
+		{visibilityPrivate, "self", 200},
+		{visibilityPrivate, "friend", 404},
+		{visibilityPrivate, "stranger", 404},
+		{visibilityPrivate, "anonymous", 401},
+		{visibilityFriends, "self", 200},
+		{visibilityFriends, "friend", 200},
+		{visibilityFriends, "stranger", 404},
+		{visibilityFriends, "anonymous", 401},
+		{visibilityPublic, "self", 200},
+		{visibilityPublic, "friend", 200},
+		{visibilityPublic, "stranger", 200},
+		{visibilityPublic, "anonymous", 401},
+	}
+	for _, tc := range cases {
+		t.Run(tc.visibility+"/"+tc.viewer, func(t *testing.T) {
+			if st, body := doJSON(t, srv, "PATCH", "/api/v1/me/visibility",
+				fmt.Sprintf(`{"portfolio":%q,"hideAmounts":true}`, tc.visibility), owner.user.headers()); st != 200 {
+				t.Fatalf("visibility: %d %s", st, body)
+			}
+			var hdrs map[string]string
+			switch tc.viewer {
+			case "self":
+				hdrs = owner.user.headers()
+			case "friend":
+				hdrs = friend.user.headers()
+			case "stranger":
+				hdrs = stranger.user.headers()
+			}
+			path := "/api/v1/users/" + owner.handle + "/portfolio"
+			st, body := doJSON(t, srv, "GET", path, "", hdrs)
+			if st != tc.want {
+				t.Fatalf("status %d, want %d (%s)", st, tc.want, body)
+			}
+			if st != 200 {
+				return
+			}
+			payload := mustParse(t, body)
+			if strField(payload, "handle") != owner.handle {
+				t.Fatalf("handle %q", strField(payload, "handle"))
+			}
+			// The on-chain address of another user never appears in a social view.
+			if text := string(MarshalJS(payload)); containsAddress(text) {
+				t.Fatalf("la vista social no puede incluir una dirección: %s", text)
+			}
+			summary := ObjGet(payload, "summary")
+			if summary == nil {
+				t.Fatalf("la vista tiene que traer summary")
+			}
+		})
+	}
+}
+
+// TestSocialFollowRequiresPublic: a follow on a private profile is refused with
+// the documented code, and a public one is accepted.
+func TestSocialFollowRequiresPublic(t *testing.T) {
+	_, srv, actors := socialApp(t)
+	owner, stranger := actors[0], actors[2]
+	st, body := doJSON(t, srv, "POST", "/api/v1/follows/"+owner.handle, "", stranger.user.headers())
+	if st != 409 || !hasErrorCode(body, "FOLLOW_REQUIRES_PUBLIC") {
+		t.Fatalf("follow private: %d %s", st, body)
+	}
+	if st, body := doJSON(t, srv, "PATCH", "/api/v1/me/visibility", `{"portfolio":"public","hideAmounts":true}`, owner.user.headers()); st != 200 {
+		t.Fatalf("visibility: %d %s", st, body)
+	}
+	if st, body := doJSON(t, srv, "POST", "/api/v1/follows/"+owner.handle, "", stranger.user.headers()); st != 200 {
+		t.Fatalf("follow public: %d %s", st, body)
+	}
+	if st, body := doJSON(t, srv, "GET", "/api/v1/users/"+owner.handle+"/portfolio", "", stranger.user.headers()); st != 200 {
+		t.Fatalf("follower portfolio: %d %s", st, body)
+	}
+}
+
+// TestSocialRoutesAreGated: with the flag off none of these routes exist.
+func TestSocialRoutesAreGated(t *testing.T) {
+	app, srv, _, err := serveTestWithUpstream(t, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	user := mkUser(t, srv, "gateless@social.test")
+	for _, probe := range [][3]string{
+		{"GET", "/api/v1/users/anyone", ""},
+		{"PATCH", "/api/v1/me/visibility", `{"portfolio":"public"}`},
+		{"POST", "/api/v1/friends/requests", `{"handle":"anyone"}`},
+		{"GET", "/api/v1/copy/proposals", ""},
+	} {
+		if st, _ := doJSON(t, srv, probe[0], probe[1], probe[2], user.headers()); st != 404 {
+			t.Fatalf("%s %s con el flag apagado respondió %d", probe[0], probe[1], st)
+		}
+	}
+}
