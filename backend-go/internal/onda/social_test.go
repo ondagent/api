@@ -132,6 +132,21 @@ func TestSocialVisibilityMatrix(t *testing.T) {
 	}
 }
 
+// TestFriendRequestCannotAcceptItself: only the side that was asked can accept,
+// because a unilateral edge would expose a private portfolio nobody shared.
+func TestFriendRequestCannotAcceptItself(t *testing.T) {
+	_, srv, actors := socialApp(t)
+	owner, friend := actors[0], actors[1]
+	body := mustDo(t, srv, "POST", "/api/v1/friends/requests", fmt.Sprintf(`{"handle":%q}`, friend.handle), owner.user.headers())
+	id := strField(mustParse(t, body), "id")
+	if st, resp := doJSON(t, srv, "POST", "/api/v1/friends/requests/"+id+"/accept", "", owner.user.headers()); st != 404 {
+		t.Fatalf("el solicitante aceptó su propia solicitud: %d %s", st, resp)
+	}
+	if st, resp := doJSON(t, srv, "POST", "/api/v1/friends/requests/"+id+"/accept", "", friend.user.headers()); st != 200 {
+		t.Fatalf("el destinatario no pudo aceptar: %d %s", st, resp)
+	}
+}
+
 // TestSocialFollowRequiresPublic: a follow on a private profile is refused with
 // the documented code, and a public one is accepted.
 func TestSocialFollowRequiresPublic(t *testing.T) {

@@ -345,7 +345,7 @@ func (db *DB) initSchema() error {
 		// friend graph, blocks, one-way follows and the copy subscriptions with
 		// the proposals a leader generates for each follower.
 		`CREATE TABLE IF NOT EXISTS profiles(user_id TEXT PRIMARY KEY,handle_normalized TEXT NOT NULL UNIQUE,display_name TEXT NOT NULL,visibility TEXT NOT NULL DEFAULT 'private',hide_amounts INTEGER NOT NULL DEFAULT 1,updated_at TEXT NOT NULL)`,
-		`CREATE TABLE IF NOT EXISTS friend_edges(id TEXT PRIMARY KEY,user_a TEXT NOT NULL,user_b TEXT NOT NULL,state TEXT NOT NULL,created_at TEXT NOT NULL,CHECK(user_a < user_b))`,
+		`CREATE TABLE IF NOT EXISTS friend_edges(id TEXT PRIMARY KEY,user_a TEXT NOT NULL,user_b TEXT NOT NULL,state TEXT NOT NULL,requested_by TEXT NOT NULL,created_at TEXT NOT NULL,CHECK(user_a < user_b))`,
 		`CREATE INDEX IF NOT EXISTS friend_edges_user_a ON friend_edges(user_a)`,
 		`CREATE INDEX IF NOT EXISTS friend_edges_user_b ON friend_edges(user_b)`,
 		`CREATE TABLE IF NOT EXISTS follows(follower_id TEXT NOT NULL,leader_id TEXT NOT NULL,created_at TEXT NOT NULL,PRIMARY KEY(follower_id,leader_id))`,

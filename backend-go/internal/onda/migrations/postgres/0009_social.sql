@@ -18,6 +18,7 @@ CREATE TABLE friend_edges (
   user_a TEXT NOT NULL,
   user_b TEXT NOT NULL,
   state TEXT NOT NULL,
+  requested_by TEXT NOT NULL,
   created_at TEXT NOT NULL,
   CHECK (user_a < user_b)
 );

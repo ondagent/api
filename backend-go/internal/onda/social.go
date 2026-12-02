@@ -310,7 +310,7 @@ func (a *App) handleFriendRequest(w http.ResponseWriter, r *http.Request) error 
 			writeJSON(w, 200, O(F("id", edge.Str("id")), F("state", friendStateAccepted)))
 			return nil
 		}
-		if edge.Str("user_a") == ctx.userID {
+		if edge.Str("requested_by") != ctx.userID {
 			// The other side asked first: this request is the acceptance.
 			a.db.Run("UPDATE friend_edges SET state=? WHERE id=?", friendStateAccepted, edge.Str("id"))
 			writeJSON(w, 200, O(F("id", edge.Str("id")), F("state", friendStateAccepted)))
@@ -323,7 +323,7 @@ func (a *App) handleFriendRequest(w http.ResponseWriter, r *http.Request) error 
 		return err
 	}
 	id := ID()
-	a.db.Run("INSERT INTO friend_edges(id,user_a,user_b,state,created_at) VALUES(?,?,?,?,?)", id, lo, hi, friendStatePending, NowIso())
+	a.db.Run("INSERT INTO friend_edges(id,user_a,user_b,state,requested_by,created_at) VALUES(?,?,?,?,?,?)", id, lo, hi, friendStatePending, ctx.userID, NowIso())
 	AppendAudit(a.db, nil, &ctx.userID, "friend_requested", O(F("target", targetID)))
 	writeJSON(w, 201, O(F("id", id), F("state", friendStatePending)))
 	return nil
@@ -361,6 +361,11 @@ func (a *App) answerFriend(w http.ResponseWriter, r *http.Request, state string)
 	edge, err := a.friendEdgeFor(ctx, r.PathValue("id"))
 	if err != nil {
 		return err
+	}
+	// Only the side that was asked can answer: accepting your own request would
+	// create a friendship the other person never agreed to.
+	if state != "" && edge.Str("requested_by") == ctx.userID {
+		return makeErr("NOT_FOUND", "No encontramos esa solicitud", 404)
 	}
 	if state == "" {
 		a.db.Run("DELETE FROM friend_edges WHERE id=?", edge.Str("id"))
