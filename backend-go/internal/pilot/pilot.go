@@ -22,6 +22,8 @@ var (
 	ErrLookup   = errors.New("pilot settlement observation unavailable")
 )
 
+const MaxParticipants = 3
+
 type SessionKind string
 
 const PrivateAccount SessionKind = "private_account"
@@ -156,7 +158,7 @@ func (s *Store) SetPolicy(ctx context.Context, operator Actor, p Policy) error {
 	if !p.Enabled {
 		p = Policy{}
 	} else if !validIDs(p.Participants) || !validIDs(p.Approvers) ||
-		len(p.Participants) == 0 || len(p.Approvers) == 0 ||
+		len(p.Participants) == 0 || len(p.Participants) > MaxParticipants || len(p.Approvers) == 0 ||
 		!validIDs([]string{p.Network, p.USDCMint, p.FeeAsset}) || p.USDCMint == p.FeeAsset ||
 		p.MaxUSDC <= 0 || p.BudgetUSDC < p.MaxUSDC || p.MaxFee <= 0 {
 		return ErrDenied

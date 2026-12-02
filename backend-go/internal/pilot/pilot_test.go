@@ -68,6 +68,9 @@ func TestAdmissionFailsClosed(t *testing.T) {
 	invalid.MaxUSDC = 0
 	requireErr(t, s.SetPolicy(ctx, operator, invalid), ErrDenied)
 	requireErr(t, s.SetPolicy(ctx, Actor{operator.ID, "demo"}, limits), ErrDenied)
+	crowd := limits
+	crowd.Participants = []string{"a", "b", "c", "d"}
+	requireErr(t, s.SetPolicy(ctx, operator, crowd), ErrDenied)
 	requireErr(t, s.SetPolicy(ctx, operator, limits), nil)
 	_, _, err = s.Begin(ctx, member, in)
 	requireErr(t, err, ErrDenied)
