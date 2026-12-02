@@ -15,6 +15,10 @@ import (
 const (
 	policyVerdictOK        = "ok"
 	policyVerdictViolation = "violation"
+	// policyVerdictUnavailable means the policy could not judge the swap at all.
+	// It is a distinct verdict on purpose: "could not evaluate" must never be
+	// published as "ok", because that would turn the control into decoration.
+	policyVerdictUnavailable = "unavailable"
 
 	tokenProgramID    = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
 	token2022Program  = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
@@ -458,19 +462,36 @@ func (a *App) evaluatePolicyOn(cfg *Config, unsignedB64, wallet, minOutAtomic st
 	for _, d := range verdict.Deltas {
 		post[d.Account] = d.Post
 	}
+	applySwapDeltaChecks(verdict, source, destination, minOutAtomic, pre, post)
+	return verdict, nil
+}
+
+// applySwapDeltaChecks is the part of the policy that reasons about balances
+// instead of bytes: the input must go down, the output must go up by at least
+// minOut, and both readings have to exist. The real path fills pre/post from an
+// RPC simulation of the signed transaction; the paper path fills them from the
+// reference prices and the user's paper ledger. Same function, same rules — the
+// paper verdict is a judgement, not a stamp.
+func applySwapDeltaChecks(v *PolicyVerdict, source, destination, minOutAtomic string, pre, post map[string]string) {
+	_, okSource := pre[source]
+	_, okDestination := pre[destination]
+	if !okSource || !okDestination {
+		v.Verdict = policyVerdictUnavailable
+		v.Reasons = append(v.Reasons, "balance_deltas_missing")
+		return
+	}
 	if bigCmp(post[source], pre[source]) >= 0 {
-		verdict.Verdict = policyVerdictViolation
-		verdict.Reasons = append(verdict.Reasons, "input_did_not_decrease")
+		v.Verdict = policyVerdictViolation
+		v.Reasons = append(v.Reasons, "input_did_not_decrease")
 	}
 	if bigCmp(post[destination], pre[destination]) <= 0 {
-		verdict.Verdict = policyVerdictViolation
-		verdict.Reasons = append(verdict.Reasons, "output_did_not_increase")
+		v.Verdict = policyVerdictViolation
+		v.Reasons = append(v.Reasons, "output_did_not_increase")
 	}
 	if minOutAtomic != "" && bigCmp(post[destination], minOutAtomic) < 0 {
-		verdict.Verdict = policyVerdictViolation
-		verdict.Reasons = append(verdict.Reasons, "min_out_not_met")
+		v.Verdict = policyVerdictViolation
+		v.Reasons = append(v.Reasons, "min_out_not_met")
 	}
-	return verdict, nil
 }
 
 // tokenAmount reads the current balance of a token account in atomic units.
@@ -502,9 +523,13 @@ func (a *App) recordPolicy(quoteID string, v *PolicyVerdict) {
 	}
 	reasons := strings.Join(v.Reasons, " | ")
 	programs := strings.Join(v.Programs, ",")
-	a.db.Run("INSERT INTO quote_policy(quote_id,verdict,reasons,programs,deltas,simulated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(quote_id) DO UPDATE SET verdict=?,reasons=?,programs=?,simulated_at=?",
-		quoteID, v.Verdict, reasons, programs, "[]", v.SimulatedAt,
-		v.Verdict, reasons, programs, v.SimulatedAt)
+	deltas := []any{}
+	for _, d := range v.Deltas {
+		deltas = append(deltas, O(F("account", d.Account), F("pre", d.Pre), F("post", d.Post)))
+	}
+	a.db.Run("INSERT INTO quote_policy(quote_id,verdict,reasons,programs,deltas,simulated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(quote_id) DO UPDATE SET verdict=?,reasons=?,programs=?,deltas=?,simulated_at=?",
+		quoteID, v.Verdict, reasons, programs, string(MarshalJS(deltas)), v.SimulatedAt,
+		v.Verdict, reasons, programs, string(MarshalJS(deltas)), v.SimulatedAt)
 }
 
 // policyOf reads the stored verdict of a quote, if there is one.
@@ -520,5 +545,36 @@ func (a *App) policyOf(quoteID string) *PolicyVerdict {
 	if programs := row.Str("programs"); programs != "" {
 		v.Programs = strings.Split(programs, ",")
 	}
+	if raw, err := jsParse([]byte(row.Str("deltas"))); err == nil {
+		if items, ok := raw.([]any); ok {
+			for _, item := range items {
+				obj, ok := item.(JObj)
+				if !ok {
+					continue
+				}
+				v.Deltas = append(v.Deltas, PolicyDelta{
+					Account: JSStrValue(ObjGet(obj, "account")),
+					Pre:     JSStrValue(ObjGet(obj, "pre")),
+					Post:    JSStrValue(ObjGet(obj, "post")),
+				})
+			}
+		}
+	}
 	return v
+}
+
+// policyJSON publishes the verdict of a quote with the same shape the real path
+// uses, and says out loud when it came from the simulation instead of a signed
+// transaction: the paper verdict judged reference prices and the paper ledger,
+// not bytes on a chain.
+func (a *App) policyJSON(quoteID, mode string) any {
+	v := a.policyOf(quoteID)
+	if v == nil {
+		return nil
+	}
+	payload := v.JSON()
+	if mode != execModePaper {
+		return payload
+	}
+	return append(payload, F("simulated", true), F("priceSource", "fixtures"), F("priceSourceReference", simulatedPriceSource))
 }
