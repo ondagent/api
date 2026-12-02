@@ -2,6 +2,9 @@
 # Promote one image digest to Azure Container Apps without losing the current revision.
 # usage: bash deploy/azure-cd.sh IMAGE@sha256:DIGEST API_SHA WEB_SHA
 # ONDA_CD_DRY_RUN=true reads Azure and checks invariants, then stops before any write.
+# ONDA_CD_PAUSED_WINDOW=true is for a cut with the service stopped: it replaces the
+# healthy-anchor precondition (there is no active revision to serve as anchor) with a
+# log, and rollback stops asking the ingress for a revision that is not there.
 set -euo pipefail
 if (( $# != 3 )); then
   echo "usage: bash deploy/azure-cd.sh IMAGE@sha256:DIGEST API_SHA WEB_SHA" >&2
@@ -17,6 +20,7 @@ rg="${ONDA_AZ_RG:-rg-agent-trading-preview}"
 app="${ONDA_AZ_APP:-onda}"
 public_url="${ONDA_PUBLIC_URL:-}"
 dry="${ONDA_CD_DRY_RUN:-false}"
+paused="${ONDA_CD_PAUSED_WINDOW:-false}"
 ready_timeout="${ONDA_CD_READY_TIMEOUT:-600}"
 export AZURE_CORE_ONLY_SHOW_ERRORS=true AZURE_CORE_COLLECT_TELEMETRY=false
 
@@ -43,7 +47,15 @@ prev_image="$(jq -r '.properties.template.containers[0].image' <<< "$app_json")"
 jq -e -f "$(dirname "$0")/cd-invariants.jq" <<< "$app_json" >/dev/null || { log "production invariants differ from the approved baseline (postgres, pool 5, execution off, paper, parser, serve web, MCP, no SQLite mounts, 1 replica); refusing"; exit 1; }
 
 prev_state="$(az_app revision show --revision "$prev" --query '{h:properties.healthState,n:properties.replicas}' -o json)"
-jq -e '.h == "Healthy" and .n >= 1' <<< "$prev_state" >/dev/null || { log "current revision $prev is not Healthy"; exit 1; }
+anchor="$prev"
+if ! jq -e '.h == "Healthy" and .n >= 1' <<< "$prev_state" >/dev/null; then
+  if [[ "$paused" != "true" ]]; then
+    log "current revision $prev is not Healthy"
+    exit 1
+  fi
+  anchor=""
+  log "no rollback anchor: revision $prev is not serving ($(jq -c '{h,n}' <<< "$prev_state")) and ONDA_CD_PAUSED_WINDOW=true continues without one"
+fi
 extra=()
 while IFS= read -r name; do
   [[ -z "$name" ]] || extra+=("$name")
@@ -83,12 +95,19 @@ rollback() {
   local rc=$?
   trap - ERR
   set +e
-  log "failure (exit $rc); restoring $prev (if $prev ever restarts on a migrated schema it fails closed: see deploy/README.md, Database migrations and rollback)"
-  if [[ "$shifted" == true ]]; then
-    az_app ingress traffic set --revision-weight "$prev=100" -o none
+  log "failure (exit $rc); restoring ${anchor:-no anchor} (if a revision restarts on a migrated schema it fails closed: see deploy/README.md, Database migrations and rollback)"
+  if [[ "$shifted" == true && -n "$anchor" ]]; then
+    az_app ingress traffic set --revision-weight "$anchor=100" -o none
+  elif [[ "$shifted" == true ]]; then
+    log "no rollback anchor: traffic is not moved back to $prev, which is not serving a paused window"
   fi
   if [[ -n "$candidate" ]]; then
     az_app revision deactivate --revision "$candidate" -o none
+  fi
+  if [[ -z "$anchor" ]]; then
+    log "no rollback anchor in a paused window; operator action required: redeploy the previous image or activate a revision by hand"
+    summary "**Deploy failed in a paused window with no rollback anchor:** candidate '${candidate:-none}' deactivated and no traffic moved; operator action required."
+    exit "$rc"
   fi
   if retry_check "$public_url" "after rollback"; then
     log "production serves $prev again"
@@ -149,5 +168,10 @@ retry_check "$public_url" "public"
 for _ in 1 2 3; do nap; check_public "$public_url" "public soak"; done
 
 trap - ERR
-log "success: $candidate serves 100%; $prev stays active for instant rollback"
-summary "**Deployed** '$candidate' ('$image'). Previous revision '$prev' stays active with 0% traffic; to roll back: 'az containerapp ingress traffic set -n $app -g $rg --revision-weight $prev=100'."
+if [[ -n "$anchor" ]]; then
+  log "success: $candidate serves 100%; $prev stays active for instant rollback"
+  summary "**Deployed** '$candidate' ('$image'). Previous revision '$prev' stays active with 0% traffic; to roll back: 'az containerapp ingress traffic set -n $app -g $rg --revision-weight $prev=100'."
+else
+  log "success: $candidate serves 100%; no rollback anchor (paused window): rolling back means redeploying the previous image"
+  summary "**Deployed in a paused window** '$candidate' ('$image') with **no rollback anchor**: '$prev' was already inactive and stays that way. Rolling back means redeploying the previous image and migrating back only if the schema allows it."
+fi
