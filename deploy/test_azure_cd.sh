@@ -16,7 +16,7 @@ cat > "$work/app.json" <<JSON
 "template":{"scale":{"minReplicas":1,"maxReplicas":1},"volumes":[],"containers":[{"image":"old","env":[
 {"name":"ONDA_DB_BACKEND","value":"postgres"},{"name":"ONDA_PG_MAX_OPEN_CONNS","value":"5"},{"name":"EXECUTION_ENABLED","value":"false"},
 {"name":"EXECUTION_MODE","value":"paper"},{"name":"AGENT_MODE","value":"parser"},{"name":"SERVE_WEB","value":"true"},{"name":"MCP_ENABLED","value":"true"},
-{"name":"ONDA_DB_AUTO_MIGRATE","value":"false"},{"name":"DATABASE_URL","secretRef":"dburl"},{"name":"SESSION_SECRET","secretRef":"sess"}]}]}}}
+{"name":"ONDA_DB_AUTO_MIGRATE","value":"false"},{"name":"DATABASE_URL","value":"","secretRef":"dburl"},{"name":"SESSION_SECRET","value":"","secretRef":"sess"}]}]}}}
 JSON
 
 cat > "$work/bin/az" <<'STUB'

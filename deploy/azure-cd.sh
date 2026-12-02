@@ -40,23 +40,7 @@ jq -e '(.properties.configuration.ingress.traffic | length) == 1
 prev="$(jq -r '.properties.configuration.ingress.traffic[0].revisionName' <<< "$app_json")"
 prev_image="$(jq -r '.properties.template.containers[0].image' <<< "$app_json")"
 
-jq -e '
-  (.properties.template.containers | length) == 1
-  and ((.properties.template.volumes // []) | length) == 0
-  and ((.properties.template.containers[0].volumeMounts // []) | length) == 0
-  and .properties.template.scale.minReplicas == 1 and .properties.template.scale.maxReplicas == 1
-  and ((.properties.template.containers[0].env | map({(.name): (.value // ("secretRef:" + (.secretRef // "")))}) | add) as $e
-  | $e.ONDA_DB_BACKEND == "postgres"
-    and $e.ONDA_PG_MAX_OPEN_CONNS == "5"
-    and $e.EXECUTION_ENABLED == "false"
-    and $e.EXECUTION_MODE == "paper"
-    and $e.AGENT_MODE == "parser"
-    and $e.SERVE_WEB == "true"
-    and $e.MCP_ENABLED == "true"
-    and (($e.ONDA_DB_AUTO_MIGRATE // "false") == "false")
-    and (($e.DATABASE_URL // "") | test("^secretRef:.+"))
-    and (($e.SESSION_SECRET // "") | test("^secretRef:.+")))
-' <<< "$app_json" >/dev/null || { log "production invariants differ from the approved baseline (postgres, pool 5, execution off, paper, parser, serve web, MCP, no SQLite mounts, 1 replica); refusing"; exit 1; }
+jq -e -f "$(dirname "$0")/cd-invariants.jq" <<< "$app_json" >/dev/null || { log "production invariants differ from the approved baseline (postgres, pool 5, execution off, paper, parser, serve web, MCP, no SQLite mounts, 1 replica); refusing"; exit 1; }
 
 prev_state="$(az_app revision show --revision "$prev" --query '{h:properties.healthState,n:properties.replicas}' -o json)"
 jq -e '.h == "Healthy" and .n >= 1' <<< "$prev_state" >/dev/null || { log "current revision $prev is not Healthy"; exit 1; }
