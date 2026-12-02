@@ -33,9 +33,14 @@ prev="$(jq -r '.properties.configuration.ingress.traffic[0].revisionName' <<< "$
 
 # Staging invariants. An app that drifted to production values is never a
 # deployment target.
+#
+# An env entry is read from "value" only when it is non-empty, and from
+# "secretRef" otherwise: Azure returns `"value": ""` beside `"secretRef"` for
+# Key Vault-backed secrets, and an empty string is truthy in jq.
 jq -e '
   (.properties.template.containers[0].env
-    | map({(.name): (.value // ("secretRef:" + (.secretRef // "")))}) | add) as $e
+    | map({(.name): (if (.value // "") != "" then .value else ("secretRef:" + (.secretRef // "")) end)})
+    | add) as $e
   | $e.ONDA_ENV == "staging"
     and $e.EXECUTION_NETWORK == "devnet"
     and $e.EXECUTION_ENABLED == "false"
