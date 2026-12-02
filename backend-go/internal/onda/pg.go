@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -26,7 +27,7 @@ import (
 // two replicas never race to alter the same schema.
 
 // ExpectedPostgresSchemaVersion is the migration the binary was built for.
-const ExpectedPostgresSchemaVersion = "0011_wallet_address_owner"
+const ExpectedPostgresSchemaVersion = "0012_grants"
 
 //go:embed migrations/postgres/*.sql
 var pgMigrationsFS embed.FS
@@ -221,6 +222,16 @@ func ApplyPostgresMigrations(db *DB) ([]string, error) {
 			_ = tx.Rollback()
 			return applied, err
 		}
+		// 0012_grants needs to know which role serves the application. It reads
+		// it back with current_setting, and SET LOCAL keeps it inside this
+		// transaction so the pool's other connections never see it and the
+		// migration's checksum stays independent of the environment.
+		if role := strings.TrimSpace(db.cfgAppRole()); isPgIdentifier(role) {
+			if _, err := tx.Exec("SET LOCAL onda.app_role = '" + role + "'"); err != nil {
+				_ = tx.Rollback()
+				return applied, err
+			}
+		}
 		for _, stmt := range splitSQLStatements(string(body)) {
 			if _, err := tx.Exec(stmt); err != nil {
 				_ = tx.Rollback()
@@ -239,15 +250,41 @@ func ApplyPostgresMigrations(db *DB) ([]string, error) {
 	return applied, nil
 }
 
+// cfgAppRole is the runtime role migration 0012_grants gives privileges to.
+func (db *DB) cfgAppRole() string {
+	if db.cfg != nil && strings.TrimSpace(db.cfg.AppRole) != "" {
+		return strings.TrimSpace(db.cfg.AppRole)
+	}
+	return "onda_app"
+}
+
+var pgIdentifierRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// isPgIdentifier keeps a role name safe to inline in SET LOCAL; anything else is
+// skipped, and the migration falls back to its own default.
+func isPgIdentifier(s string) bool { return pgIdentifierRe.MatchString(s) }
+
 // splitSQLStatements splits a migration file on top-level semicolons so each
-// statement can run through the extended protocol individually. Line comments
-// and single-quoted literals are respected.
+// statement can run through the extended protocol individually. Line comments,
+// single-quoted literals and dollar-quoted bodies ($$ or $tag$) are respected,
+// so a DO block with its own semicolons stays one statement.
 func splitSQLStatements(body string) []string {
 	var out []string
 	var cur strings.Builder
 	inStr := false
+	dollarTag := ""
 	for i := 0; i < len(body); i++ {
 		c := body[i]
+		if dollarTag != "" {
+			if c == '$' && strings.HasPrefix(body[i:], dollarTag) {
+				cur.WriteString(dollarTag)
+				i += len(dollarTag) - 1
+				dollarTag = ""
+				continue
+			}
+			cur.WriteByte(c)
+			continue
+		}
 		if inStr {
 			cur.WriteByte(c)
 			if c == '\'' {
@@ -259,6 +296,14 @@ func splitSQLStatements(body string) []string {
 				inStr = false
 			}
 			continue
+		}
+		if c == '$' {
+			if tag, ok := dollarQuoteTagAt(body, i); ok {
+				dollarTag = tag
+				cur.WriteString(tag)
+				i += len(tag) - 1
+				continue
+			}
 		}
 		if c == '\'' {
 			inStr = true
@@ -285,4 +330,22 @@ func splitSQLStatements(body string) []string {
 		out = append(out, s)
 	}
 	return out
+}
+
+// dollarQuoteTagAt reports the opening tag of a dollar-quoted string at i: "$$"
+// or "$name$" with name made of letters, digits and underscores and not starting
+// with a digit. PostgreSQL treats any such tag as a literal delimiter.
+func dollarQuoteTagAt(body string, i int) (string, bool) {
+	j := i + 1
+	for j < len(body) {
+		c := body[j]
+		if c == '$' {
+			return body[i : j+1], true
+		}
+		if !(c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (j > i+1 && c >= '0' && c <= '9')) {
+			return "", false
+		}
+		j++
+	}
+	return "", false
 }

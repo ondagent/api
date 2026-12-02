@@ -48,9 +48,13 @@ type Config struct {
 	DatabasePath   string
 	// Backend is DialectSQLite (default) or DialectPostgres. PostgreSQL also
 	// needs DatabaseURL; SQLite keeps using DatabasePath.
-	Backend              string
-	DatabaseURL          string
-	PGAutoMigrate        bool
+	Backend       string
+	DatabaseURL   string
+	PGAutoMigrate bool
+	// AppRole is the PostgreSQL role the application serves as, the one
+	// migration 0012_grants gives its privileges to. The migrations run as the
+	// table owner, so without this the runtime role ends up with nothing.
+	AppRole              string
 	PGMaxOpenConns       int
 	PGMaxIdleConns       int
 	PGConnMaxLifetimeMs  int64
@@ -180,6 +184,7 @@ func DefaultConfig() *Config {
 		Backend:              backend,
 		DatabaseURL:          envOr("DATABASE_URL", ""),
 		PGAutoMigrate:        os.Getenv("ONDA_DB_AUTO_MIGRATE") == "true",
+		AppRole:              envOr("ONDA_APP_ROLE", "onda_app"),
 		PGMaxOpenConns:       int(numEnv("ONDA_PG_MAX_OPEN_CONNS", 10)),
 		PGMaxIdleConns:       int(numEnv("ONDA_PG_MAX_IDLE_CONNS", 10)),
 		PGConnMaxLifetimeMs:  int64(numEnv("ONDA_PG_CONN_MAX_LIFETIME_MS", 0)),
