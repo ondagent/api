@@ -290,7 +290,10 @@ func (a *App) Handler() http.Handler {
 		register("GET /api/v1/transfers/{id}", a.wrapErr(a.handleGetTransfer))
 	}
 	if a.cfg.FeatureSocial {
+		register("GET /api/v1/me/visibility", a.wrapErr(a.handleGetOwnVisibility))
 		register("PATCH /api/v1/me/visibility", a.wrapErr(a.handleSetVisibility))
+		register("GET /api/v1/friends", a.wrapErr(a.handleListFriends))
+		register("GET /api/v1/friends/requests", a.wrapErr(a.handleListFriendRequests))
 		register("POST /api/v1/friends/requests", a.wrapErr(a.handleFriendRequest))
 		register("POST /api/v1/friends/requests/{id}/accept", a.wrapErr(a.handleFriendAccept))
 		register("POST /api/v1/friends/requests/{id}/decline", a.wrapErr(a.handleFriendDecline))
@@ -1058,6 +1061,7 @@ func (a *App) handleCreateQuoteRoute(w http.ResponseWriter, r *http.Request) err
 		F("expiresAt", quote.Str("expires_at")),
 		F("warning", warning),
 		F("mode", a.execMode()),
+		F("simulated", a.execMode() == execModePaper),
 		F("gas", quoteGas(quote).JSON()),
 		F("quoteAgeMs", float64(0)),
 	)
@@ -1311,6 +1315,7 @@ func (a *App) handleChat(w http.ResponseWriter, r *http.Request) error {
 		F("slippageBps", float64(quote.Int("slippage_bps"))),
 		F("priceImpactPct", quote.Num("price_impact_pct")),
 		F("expiresAt", quote.Str("expires_at")), F("mode", a.execMode()),
+		F("simulated", a.execMode() == execModePaper),
 		F("gas", quoteGas(quote).JSON()),
 	)
 	if a.execMode() == execModeReal {
@@ -1507,6 +1512,7 @@ func (a *App) handleConfirm(w http.ResponseWriter, r *http.Request) error {
 	}
 	resp := O(
 		F("id", c.Str("id")), F("status", done.Str("status")), F("mode", "paper"),
+		F("simulated", true),
 	)
 	if execution != nil {
 		resp = append(resp, F("execution", execution))
@@ -1683,6 +1689,7 @@ func (a *App) handleGetConfirmation(w http.ResponseWriter, r *http.Request) erro
 	}
 	payload := O(
 		F("id", c.Str("id")), F("status", c.Str("status")), F("mode", c.Str("mode")),
+		F("simulated", c.Str("mode") == execModePaper),
 		F("symbol", c.Str("symbol")), F("side", c.Str("side")),
 		F("amountUsd", atomicToFloat(c.Str("amount_in_atomic"), 6)),
 		F("quotedOut", JSNumber(atomicToFloat(c.Str("quoted_out_atomic"), dec))),

@@ -178,8 +178,104 @@ func (a *App) handleGetProfile(w http.ResponseWriter, r *http.Request) error {
 		F("displayName", profile.Str("display_name")),
 		F("visibility", profile.Str("visibility")),
 		F("relationship", relationship),
-		F("hideAmounts", profile.Int("hide_amounts") == 1),
+		F("hideAmounts", profile.Bool("hide_amounts")),
+		F("friendsCount", a.friendCount(targetID)),
+		F("followersCount", a.followerCount(targetID)),
 	))
+	return nil
+}
+
+// friendCount and followerCount are the two numbers a profile card shows. They
+// are counts only: who the friends are stays in the caller's own lists.
+func (a *App) friendCount(userID string) int64 {
+	row := a.db.GetRow("SELECT COUNT(*) n FROM friend_edges WHERE (user_a=? OR user_b=?) AND state=?", userID, userID, friendStateAccepted)
+	if row == nil {
+		return 0
+	}
+	return row.Int("n")
+}
+
+func (a *App) followerCount(userID string) int64 {
+	row := a.db.GetRow("SELECT COUNT(*) n FROM follows WHERE leader_id=?", userID)
+	if row == nil {
+		return 0
+	}
+	return row.Int("n")
+}
+
+// handleGetOwnVisibility reports the caller's own visibility. An account that
+// has not picked a handle yet has no profile row, and it sees the effective
+// default instead of an error, so the control renders before onboarding ends.
+func (a *App) handleGetOwnVisibility(w http.ResponseWriter, r *http.Request) error {
+	w.Header().Set("cache-control", "no-store")
+	ctx := &reqCtx{}
+	if err := a.auth(r, ctx); err != nil {
+		return err
+	}
+	handle := ""
+	if user := a.db.GetRow("SELECT handle FROM users WHERE id=?", ctx.userID); user != nil {
+		handle = user.Str("handle")
+	}
+	visibility, hide := visibilityPrivate, true
+	if profile := a.profileRow(ctx.userID); profile != nil {
+		visibility = profile.Str("visibility")
+		hide = profile.Bool("hide_amounts")
+	}
+	writeJSON(w, 200, O(F("handle", handle), F("portfolio", visibility), F("hideAmounts", hide)))
+	return nil
+}
+
+// handleListFriends lists the caller's accepted friendships. A block deletes
+// the edge in both directions, so a blocked pair never appears here, and a
+// deleted or handle-less account is left out for the same reason the profile
+// route answers 404.
+func (a *App) handleListFriends(w http.ResponseWriter, r *http.Request) error {
+	w.Header().Set("cache-control", "no-store")
+	ctx := &reqCtx{}
+	if err := a.auth(r, ctx); err != nil {
+		return err
+	}
+	rows := a.db.AllRows(`SELECT e.created_at AS since, u.id AS user_id, u.handle AS handle,
+			COALESCE(p.display_name, u.handle) AS display_name
+		FROM friend_edges e
+		JOIN users u ON u.id = CASE WHEN e.user_a=? THEN e.user_b ELSE e.user_a END
+		LEFT JOIN profiles p ON p.user_id = u.id
+		WHERE (e.user_a=? OR e.user_b=?) AND e.state=? AND u.deleted_at IS NULL
+		ORDER BY e.created_at DESC, u.handle ASC LIMIT 200`, ctx.userID, ctx.userID, ctx.userID, friendStateAccepted)
+	items := []any{}
+	for _, row := range rows {
+		items = append(items, O(
+			F("userId", row.Str("user_id")), F("handle", row.Str("handle")),
+			F("displayName", row.Str("display_name")), F("since", row.Str("since")),
+		))
+	}
+	writeJSON(w, 200, O(F("items", items), F("total", len(items))))
+	return nil
+}
+
+// handleListFriendRequests lists the requests waiting on the caller. Outgoing
+// requests are not listed: the only thing a client can do with them is wait.
+func (a *App) handleListFriendRequests(w http.ResponseWriter, r *http.Request) error {
+	w.Header().Set("cache-control", "no-store")
+	ctx := &reqCtx{}
+	if err := a.auth(r, ctx); err != nil {
+		return err
+	}
+	rows := a.db.AllRows(`SELECT e.id AS id, e.created_at AS created_at, u.id AS user_id, u.handle AS handle,
+			COALESCE(p.display_name, u.handle) AS display_name
+		FROM friend_edges e
+		JOIN users u ON u.id = e.requested_by
+		LEFT JOIN profiles p ON p.user_id = u.id
+		WHERE (e.user_a=? OR e.user_b=?) AND e.state=? AND e.requested_by<>? AND u.deleted_at IS NULL
+		ORDER BY e.created_at DESC LIMIT 200`, ctx.userID, ctx.userID, friendStatePending, ctx.userID)
+	items := []any{}
+	for _, row := range rows {
+		items = append(items, O(
+			F("id", row.Str("id")), F("userId", row.Str("user_id")), F("handle", row.Str("handle")),
+			F("displayName", row.Str("display_name")), F("createdAt", row.Str("created_at")),
+		))
+	}
+	writeJSON(w, 200, O(F("items", items), F("total", len(items))))
 	return nil
 }
 
@@ -234,7 +330,7 @@ func (a *App) handleGetPortfolio(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 	}
-	hide := profile.Int("hide_amounts") == 1 && relationship != relationshipSelf
+	hide := profile.Bool("hide_amounts") && relationship != relationshipSelf
 	total := atomicToFloat(usdcAtomic, 6)
 	entry := []any{}
 	type position struct {

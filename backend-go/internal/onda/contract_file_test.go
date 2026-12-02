@@ -88,6 +88,9 @@ var plannedRoutes = []contractRoute{
 	{Method: "GET", Path: "/api/v1/catalog", Auth: "public", Stability: "unstable", Stage: "E4", Flag: "FEATURE_SWAPS_GENERIC"},
 	// E5 - paper social and copy proposals (spec 12).
 	{Method: "PATCH", Path: "/api/v1/me/visibility", Auth: "session", Stability: "unstable", Stage: "E5", Flag: "FEATURE_SOCIAL"},
+	{Method: "GET", Path: "/api/v1/me/visibility", Auth: "session", Stability: "unstable", Stage: "E5", Flag: "FEATURE_SOCIAL"},
+	{Method: "GET", Path: "/api/v1/friends", Auth: "session", Stability: "unstable", Stage: "E5", Flag: "FEATURE_SOCIAL"},
+	{Method: "GET", Path: "/api/v1/friends/requests", Auth: "session", Stability: "unstable", Stage: "E5", Flag: "FEATURE_SOCIAL"},
 	{Method: "POST", Path: "/api/v1/friends/requests", Auth: "session", Stability: "unstable", Stage: "E5", Flag: "FEATURE_SOCIAL"},
 	{Method: "POST", Path: "/api/v1/friends/requests/{id}/accept", Auth: "session", Stability: "unstable", Stage: "E5", Flag: "FEATURE_SOCIAL"},
 	{Method: "POST", Path: "/api/v1/friends/requests/{id}/decline", Auth: "session", Stability: "unstable", Stage: "E5", Flag: "FEATURE_SOCIAL"},

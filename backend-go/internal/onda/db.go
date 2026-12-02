@@ -482,6 +482,34 @@ func (r *Row) StrOK(col string) (string, bool) {
 	return r.Str(col), true
 }
 
+// Bool reads a column that SQLite stores as INTEGER 0/1 and PostgreSQL as
+// BOOLEAN, so a flag survives the dialect instead of silently reading false.
+func (r *Row) Bool(col string) bool {
+	switch v := r.Get(col).(type) {
+	case bool:
+		return v
+	case int64:
+		return v != 0
+	case int:
+		return v != 0
+	case float64:
+		return v != 0
+	case []byte:
+		return boolFromText(string(v))
+	case string:
+		return boolFromText(v)
+	}
+	return false
+}
+
+func boolFromText(s string) bool {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "1", "true", "t":
+		return true
+	}
+	return false
+}
+
 func (r *Row) Num(col string) float64 {
 	switch v := r.Get(col).(type) {
 	case float64:

@@ -5,6 +5,9 @@ on:
     branches: [main, "staging/devnet"]
   push:
     branches: [main, "staging/devnet"]
+  # Manual entry point: a branch whose pull_request events GitHub drops can
+  # still be verified without faking a PR event or touching the code.
+  workflow_dispatch:
 
 permissions:
   contents: read

@@ -6,6 +6,14 @@
       "hideAmounts": true
     }
   },
+  "GET /api/v1/me/visibility": {
+    "status": 200,
+    "body": {
+      "handle": "dino",
+      "portfolio": "friends",
+      "hideAmounts": true
+    }
+  },
   "GET /api/v1/users/{handle}": {
     "status": 200,
     "body": {
@@ -43,13 +51,40 @@
       "asOf": "2026-12-01T15:00:00.000Z"
     }
   },
+  "GET /api/v1/friends": {
+    "status": 200,
+    "body": {
+      "items": [
+        {
+          "userId": "u_mati",
+          "handle": "mati",
+          "displayName": "Mati",
+          "since": "2026-12-01T15:46:00.000Z"
+        }
+      ],
+      "total": 1
+    }
+  },
+  "GET /api/v1/friends/requests": {
+    "status": 200,
+    "body": {
+      "items": [
+        {
+          "id": "fr_02",
+          "userId": "u_lu",
+          "handle": "lu",
+          "displayName": "Lu",
+          "createdAt": "2026-12-02T11:05:00.000Z"
+        }
+      ],
+      "total": 1
+    }
+  },
   "POST /api/v1/friends/requests": {
     "status": 201,
     "body": {
       "id": "fr_01",
-      "requestedHandle": "mati",
-      "state": "pending",
-      "createdAt": "2026-12-01T15:46:00.000Z"
+      "state": "pending"
     }
   },
   "POST /api/v1/friends/requests/{id}/accept": {
@@ -74,14 +109,17 @@
       "items": [
         {
           "id": "cp_01",
+          "confirmationId": "cf_01",
           "leaderHandle": "dino",
           "symbol": "SPYx",
           "side": "buy",
           "amountUsd": 4,
+          "reservedUsd": 4,
           "expiresAt": "2026-12-01T15:48:00.000Z",
-          "state": "pending_confirmation"
+          "state": "pending"
         }
-      ]
+      ],
+      "total": 1
     }
   },
   "error PROFILE_NOT_FOUND / NOT_FRIENDS / BLOCKED": {
