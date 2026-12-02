@@ -5,17 +5,44 @@ import (
 	"testing"
 )
 
-func TestExecutionConfigStaysPaperDevnet(t *testing.T) {
+// EXECUTION_ENABLED is read from the environment and default off. Staging
+// still refuses it at boot, and the network stays devnet unless someone
+// changes the code: a copy-pasted variable cannot move a deployment to mainnet.
+func TestExecutionFlagIsReadOnlyOutsideStaging(t *testing.T) {
+	t.Setenv("EXECUTION_ENABLED", "")
+	cfg := DefaultConfig()
+	if cfg.ExecutionEnabled {
+		t.Fatal("sin la variable, la ejecución tiene que quedar apagada")
+	}
+	cfg.Env = envProduction
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("producción en paper: %v", err)
+	}
+
 	t.Setenv("EXECUTION_ENABLED", "true")
 	t.Setenv("EXECUTION_NETWORK", "mainnet")
 	t.Setenv("EXECUTION_MODE", "real")
-	t.Setenv("EXECUTION_PER_PROPOSAL_CAP_USD", "25")
-	t.Setenv("EXECUTION_DAILY_CAP_USD", "50")
+	cfg = DefaultConfig()
+	if !cfg.ExecutionEnabled {
+		t.Fatal("con la variable en true, producción tiene que leerla")
+	}
+	if cfg.ExecutionNetwork != networkDevnet || cfg.ExecutionMode != execModePaper {
+		t.Fatalf("red/modo no se leen de entorno: network=%q mode=%q", cfg.ExecutionNetwork, cfg.ExecutionMode)
+	}
+	cfg.Env = envProduction
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("producción con ejecución encendida: %v", err)
+	}
+	cfg.Env = envStaging
+	err := cfg.Validate()
+	if err == nil || !strings.Contains(err.Error(), "EXECUTION_ENABLED") {
+		t.Fatalf("staging tiene que rechazarla, got %v", err)
+	}
+}
+
+func TestCapsDeriveFromOneDailyLimit(t *testing.T) {
 	t.Setenv("USER_DAILY_LIMIT_USD", "12.5")
 	cfg := DefaultConfig()
-	if cfg.ExecutionEnabled || cfg.ExecutionNetwork != networkDevnet || cfg.ExecutionMode != execModePaper {
-		t.Fatal("execution must remain disabled, in paper on devnet")
-	}
 	if cfg.dailyLimit() != 12.5 || cfg.perOrderLimit() != 12.5 ||
 		cfg.ExecutionPerProposal != 12.5 || cfg.ExecutionDailyCap != 12.5 {
 		t.Fatal("per-order and execution caps must derive from one configured daily limit")

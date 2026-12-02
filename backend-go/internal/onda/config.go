@@ -59,8 +59,12 @@ type Config struct {
 	WalletDevnetRPCURL   string
 	AgentWallet          string
 	SimulationProofTaker string
-	ExecutionEnabled     bool
-	ExecutionMode        string
+	// PolicyPreviewRPCURL is the mainnet cluster the policy preview reads.
+	// It is separate from RPCURL because a devnet deployment still previews
+	// against mainnet, where Jupiter quotes.
+	PolicyPreviewRPCURL string
+	ExecutionEnabled    bool
+	ExecutionMode       string
 	// ExecutionNetwork is the Solana cluster the signed-execution path reads
 	// and submits to. devnet is the rehearsal network: Jupiter only serves
 	// mainnet, so a devnet run is exercised through cmd/devnet-rehearsal.
@@ -165,23 +169,26 @@ func DefaultConfig() *Config {
 		rpcFallback = ""
 	}
 	cfg := &Config{
-		Port:                  int(numEnv("PORT", 3001)),
-		Env:                   env,
-		StagingDBHosts:        splitList(envOr("ONDA_STAGING_DB_HOSTS", "")),
-		SessionSecret:         envOr("SESSION_SECRET", defaultSessionSecret),
-		DatabasePath:          envOr("DATABASE_PATH", "./data/app.sqlite"),
-		Backend:               backend,
-		DatabaseURL:           envOr("DATABASE_URL", ""),
-		PGAutoMigrate:         os.Getenv("ONDA_DB_AUTO_MIGRATE") == "true",
-		PGMaxOpenConns:        int(numEnv("ONDA_PG_MAX_OPEN_CONNS", 10)),
-		PGMaxIdleConns:        int(numEnv("ONDA_PG_MAX_IDLE_CONNS", 10)),
-		PGConnMaxLifetimeMs:   int64(numEnv("ONDA_PG_CONN_MAX_LIFETIME_MS", 0)),
-		RPCURL:                envOr("SOLANA_RPC_URL", "https://api.mainnet-beta.solana.com"),
-		RPCFallback:           envOr("SOLANA_RPC_FALLBACK_URL", rpcFallback),
-		WalletDevnetRPCURL:    envOr("WALLET_DEVNET_RPC_URL", "https://api.devnet.solana.com"),
-		AgentWallet:           envOr("AGENT_WALLET_ADDRESS", "DbjQkyag5Fnb8tbWe2BFWFAXmYrn6qAWDqk5Uqv2pCcu"),
-		SimulationProofTaker:  envOr("SIMULATION_PROOF_TAKER", "2AQdpHJ2JpcEgPiATUXjQxA8QmafFegfQwSLWSprPicm"),
-		ExecutionEnabled:      false,
+		Port:                 int(numEnv("PORT", 3001)),
+		Env:                  env,
+		StagingDBHosts:       splitList(envOr("ONDA_STAGING_DB_HOSTS", "")),
+		SessionSecret:        envOr("SESSION_SECRET", defaultSessionSecret),
+		DatabasePath:         envOr("DATABASE_PATH", "./data/app.sqlite"),
+		Backend:              backend,
+		DatabaseURL:          envOr("DATABASE_URL", ""),
+		PGAutoMigrate:        os.Getenv("ONDA_DB_AUTO_MIGRATE") == "true",
+		PGMaxOpenConns:       int(numEnv("ONDA_PG_MAX_OPEN_CONNS", 10)),
+		PGMaxIdleConns:       int(numEnv("ONDA_PG_MAX_IDLE_CONNS", 10)),
+		PGConnMaxLifetimeMs:  int64(numEnv("ONDA_PG_CONN_MAX_LIFETIME_MS", 0)),
+		RPCURL:               envOr("SOLANA_RPC_URL", "https://api.mainnet-beta.solana.com"),
+		RPCFallback:          envOr("SOLANA_RPC_FALLBACK_URL", rpcFallback),
+		WalletDevnetRPCURL:   envOr("WALLET_DEVNET_RPC_URL", "https://api.devnet.solana.com"),
+		AgentWallet:          envOr("AGENT_WALLET_ADDRESS", "DbjQkyag5Fnb8tbWe2BFWFAXmYrn6qAWDqk5Uqv2pCcu"),
+		SimulationProofTaker: envOr("SIMULATION_PROOF_TAKER", "2AQdpHJ2JpcEgPiATUXjQxA8QmafFegfQwSLWSprPicm"),
+		// EXECUTION_ENABLED is read here and only here. Staging refuses the
+		// combination at boot (Validate); production keeps the default false and
+		// the deploy guard checks the same variable.
+		ExecutionEnabled:      os.Getenv("EXECUTION_ENABLED") == "true",
 		ExecutionMode:         "paper",
 		ExecutionNetwork:      networkDevnet,
 		ExecutionWaitMs:       int64(numEnv("EXECUTION_WAIT_MS", 15000)),
@@ -202,6 +209,7 @@ func DefaultConfig() *Config {
 		MCPOAuthRegisterHour:  int(numEnv("MCP_OAUTH_REGISTER_PER_HOUR", 10)),
 		MCPOAuthAccessTTLSec:  int64(numEnv("MCP_OAUTH_ACCESS_TTL_SEC", 3600)),
 		PublicBaseURL:         strings.TrimSuffix(envOr("PUBLIC_BASE_URL", "http://localhost:5173"), "/"),
+		PolicyPreviewRPCURL:   envOr("POLICY_PREVIEW_RPC_URL", "https://api.mainnet-beta.solana.com"),
 		DevnetFaucetURL:       envOr("DEVNET_FAUCET_URL", ""),
 		MCPContractVersion:    "1.0.0",
 		SQLiteBusyTimeoutMs:   int64(numEnv("SQLITE_BUSY_TIMEOUT_MS", 5000)),

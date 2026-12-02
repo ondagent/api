@@ -235,8 +235,8 @@ func (r *rawMessage) resolve() (*parsedTx, error) {
 // lookupTableAddresses resolves one address lookup table through the cluster.
 // Versioned (v0) messages keep most accounts outside the message, so without
 // this the policy would be guessing.
-func (a *App) lookupTableAddresses(key string) ([]string, error) {
-	raw, err := a.up.RPC(a.cfg, "getAddressLookupTable", []any{key}, 1)
+func (a *App) lookupTableAddresses(cfg *Config, key string) ([]string, error) {
+	raw, err := a.up.RPC(cfg, "getAddressLookupTable", []any{key}, 1)
 	if err != nil {
 		return nil, err
 	}
@@ -260,8 +260,8 @@ func (a *App) lookupTableAddresses(key string) ([]string, error) {
 
 // tokenAccountOwner reads the owner field of a token account. An unreadable
 // account is an error: not knowing who receives the tokens stops the swap.
-func (a *App) tokenAccountOwner(key string) (string, error) {
-	raw, err := a.up.RPC(a.cfg, "getAccountInfo", []any{key, O(F("encoding", "jsonParsed"))}, 1)
+func (a *App) tokenAccountOwner(cfg *Config, key string) (string, error) {
+	raw, err := a.up.RPC(cfg, "getAccountInfo", []any{key, O(F("encoding", "jsonParsed"))}, 1)
 	if err != nil {
 		return "", err
 	}
@@ -289,7 +289,7 @@ func (a *App) tokenAccountOwner(key string) (string, error) {
 // parseTransactionB64 parses an unsigned transaction and returns what the policy
 // needs. A v0 message needs the cluster to resolve its lookup tables, and a
 // failure there is a policy failure, not a quiet pass.
-func (a *App) parseTransactionB64(unsignedB64 string) (*parsedTx, error) {
+func (a *App) parseTransactionB64(cfg *Config, unsignedB64 string) (*parsedTx, error) {
 	raw, err := base64.StdEncoding.DecodeString(unsignedB64)
 	if err != nil {
 		return nil, fmt.Errorf("transacción ilegible")
@@ -311,7 +311,7 @@ func (a *App) parseTransactionB64(unsignedB64 string) (*parsedTx, error) {
 		return nil, err
 	}
 	for _, key := range parsed.lookups {
-		addrs, err := a.lookupTableAddresses(key)
+		addrs, err := a.lookupTableAddresses(cfg, key)
 		if err != nil {
 			return nil, fmt.Errorf("no pude resolver la lookup table %s: %w", key, err)
 		}
@@ -325,8 +325,14 @@ func (a *App) parseTransactionB64(unsignedB64 string) (*parsedTx, error) {
 // accounts before and after. Every negative path is a violation or an
 // unavailable policy, never a pass.
 func (a *App) evaluatePolicy(unsignedB64, wallet, minOutAtomic string) (*PolicyVerdict, error) {
+	return a.evaluatePolicyOn(a.cfg, unsignedB64, wallet, minOutAtomic)
+}
+
+// evaluatePolicyOn is the same decision against an explicit cluster config, so a
+// mainnet preview can judge a real quote without touching the execution network.
+func (a *App) evaluatePolicyOn(cfg *Config, unsignedB64, wallet, minOutAtomic string) (*PolicyVerdict, error) {
 	verdict := &PolicyVerdict{Verdict: policyVerdictOK, SimulatedAt: NowIso()}
-	tx, err := a.parseTransactionB64(unsignedB64)
+	tx, err := a.parseTransactionB64(cfg, unsignedB64)
 	if err != nil {
 		return nil, makeErr("POLICY_UNAVAILABLE", "No pude leer la transacción a firmar: "+err.Error(), 503)
 	}
@@ -398,7 +404,7 @@ func (a *App) evaluatePolicy(unsignedB64, wallet, minOutAtomic string) (*PolicyV
 	owners := map[string]string{}
 	var walletAccounts []string
 	for _, key := range watched {
-		owner, err := a.tokenAccountOwner(key)
+		owner, err := a.tokenAccountOwner(cfg, key)
 		if err != nil {
 			return nil, makeErr("POLICY_UNAVAILABLE", "No pude verificar quién controla una cuenta de la transacción: "+errMsg(err), 503)
 		}
@@ -422,13 +428,13 @@ func (a *App) evaluatePolicy(unsignedB64, wallet, minOutAtomic string) (*PolicyV
 	}
 	pre := map[string]string{}
 	for _, key := range walletAccounts {
-		amount, err := a.tokenAmount(key)
+		amount, err := a.tokenAmount(cfg, key)
 		if err != nil {
 			return nil, makeErr("POLICY_UNAVAILABLE", "No pude leer el saldo de una cuenta de la transacción: "+errMsg(err), 503)
 		}
 		pre[key] = amount
 	}
-	sim, err := a.up.SimulateAccounts(a.cfg, unsignedB64, walletAccounts)
+	sim, err := a.up.SimulateAccounts(cfg, unsignedB64, walletAccounts)
 	if err != nil {
 		return nil, makeErr("POLICY_UNAVAILABLE", "No pude simular la transacción: "+errMsg(err), 503)
 	}
@@ -468,8 +474,8 @@ func (a *App) evaluatePolicy(unsignedB64, wallet, minOutAtomic string) (*PolicyV
 }
 
 // tokenAmount reads the current balance of a token account in atomic units.
-func (a *App) tokenAmount(key string) (string, error) {
-	raw, err := a.up.RPC(a.cfg, "getTokenAccountBalance", []any{key}, 1)
+func (a *App) tokenAmount(cfg *Config, key string) (string, error) {
+	raw, err := a.up.RPC(cfg, "getTokenAccountBalance", []any{key}, 1)
 	if err != nil {
 		return "", err
 	}
