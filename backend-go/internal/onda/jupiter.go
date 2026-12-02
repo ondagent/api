@@ -367,9 +367,18 @@ type RegistryCheck struct {
 }
 
 func (u *Upstream) VerifyRegistryToken(mint string) RegistryCheck {
+	rc, _ := u.VerifyRegistryTokenErr(mint)
+	return rc
+}
+
+// VerifyRegistryTokenErr is VerifyRegistryToken keeping the reason it could not
+// answer, so a boot can tell "Jupiter says this mint is not verified" (a real
+// signal, fail closed) from "Jupiter did not answer" (an outage, which must not
+// keep the service down).
+func (u *Upstream) VerifyRegistryTokenErr(mint string) (RegistryCheck, error) {
 	var arr []map[string]any
 	if err := u.getJSON(u.jupiterBase()+"/tokens/v2/search?query="+url.QueryEscape(mint), &arr); err != nil {
-		return RegistryCheck{}
+		return RegistryCheck{}, err
 	}
 	for _, t := range arr {
 		if t["id"] == mint {
@@ -381,10 +390,10 @@ func (u *Upstream) VerifyRegistryToken(mint string) RegistryCheck {
 				i := int(v)
 				rc.Decimals = &i
 			}
-			return rc
+			return rc, nil
 		}
 	}
-	return RegistryCheck{}
+	return RegistryCheck{}, nil
 }
 
 // ---- solana.ts: JSON-RPC with fallback and retries ----
