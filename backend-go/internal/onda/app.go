@@ -35,6 +35,13 @@ type App struct {
 	routePatterns []string
 	stopSweepers  []func()
 	handler       http.Handler
+
+	// opsState remembers the last state per alert so a transition is logged once
+	// instead of on every sweep.
+	opsMu     sync.Mutex
+	opsState  map[string]string
+	opsSnap   *OpsSnapshot
+	opsSnapAt int64
 }
 
 type rateBucket struct {
@@ -156,7 +163,8 @@ func (a *App) startSweepers() {
 		defer func() { _ = recover() }()
 		a.pruneWalletChallenges()
 	})
-	a.stopSweepers = []func(){stop1, stop2, stopReconcile, stopChallenges}
+	stopOps := a.startOpsAlerts()
+	a.stopSweepers = []func(){stop1, stop2, stopReconcile, stopChallenges, stopOps}
 	if stop3 != nil {
 		a.stopSweepers = append(a.stopSweepers, stop3)
 	}
@@ -296,6 +304,11 @@ func (a *App) Handler() http.Handler {
 		register("GET /api/v1/copy/proposals", a.wrapErr(a.handleCopyProposals))
 		register("POST /api/v1/blocks/{userId}", a.wrapErr(a.handleBlock))
 		register("DELETE /api/v1/blocks/{userId}", a.wrapErr(a.handleUnblock))
+	}
+	if a.cfg.OpsToken != "" {
+		// Operator probes: counts only, never a user id or an address.
+		register("GET /api/v1/ops/alerts", a.handleOpsAlerts)
+		register("GET /api/v1/ops/metrics", a.handleOpsMetrics)
 	}
 	register("POST /api/v1/quotes", a.wrapErr(a.handleCreateQuoteRoute))
 	register("POST /api/v1/chat/message", a.wrapErr(a.handleChat))
