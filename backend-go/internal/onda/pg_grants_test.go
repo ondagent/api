@@ -245,6 +245,133 @@ func TestGrantsMigrationServesTheApp(t *testing.T) {
 	}
 }
 
+// grantFlow is the runtime role walking the product's real paths, one step per
+// feature that touches the database. The matrix alone cannot be the safety net:
+// 0012 got quote_policy's UPDATE wrong and every test still passed, because the
+// matrix is measured once by hand. This is measured on every run, by doing what
+// a user does. A new feature adds its step here; growing the GRANT list without
+// growing the flow is the mistake that produced 0013.
+type grantFlow struct {
+	t              *testing.T
+	srv            *httptest.Server
+	owner          *DB
+	user           *authedUser
+	confirmationID string
+}
+
+type grantFlowStep struct {
+	name string
+	run  func(*grantFlow)
+}
+
+// grantsFlowSteps is the flow, in the order a person walks it.
+func grantsFlowSteps() []grantFlowStep {
+	return []grantFlowStep{
+		{"alta, wallet y fondeo paper", (*grantFlow).onboard},
+		{"swap paper cotizado, presentado y confirmado", (*grantFlow).paperSwap},
+		{"el veredicto de política queda guardado", (*grantFlow).verdictIsRecorded},
+	}
+}
+
+func (g *grantFlow) onboard() {
+	g.user = mkUser(g.t, g.srv, "grants-flow-"+randomSuffix(g.t)+"@test.dev")
+}
+
+func (g *grantFlow) paperSwap() {
+	g.confirmationID = proposedSwap(g.t, g.srv, g.user, "10")
+	mustDo(g.t, g.srv, "POST", "/api/v1/confirmations/"+g.confirmationID+"/present", "", g.user.headers())
+	done := mustParse(g.t, mustDo(g.t, g.srv, "POST", "/api/v1/confirmations/"+g.confirmationID+"/confirm", "", g.user.headers()))
+	if status := strField(done, "status"); status != "executed" {
+		g.t.Fatalf("el swap paper no ejecutó con el rol runtime: status %q (%s)", status, string(MarshalJS(done)))
+	}
+	// El confirm devuelve el resultado; la tarjeta con el verdict se lee de la
+	// confirmation, que es la ruta que la publica.
+	card := mustParse(g.t, mustDo(g.t, g.srv, "GET", "/api/v1/confirmations/"+g.confirmationID, "", g.user.headers()))
+	policy, _ := ObjGet(card, "policy").(JObj)
+	if verdict := strField(policy, "verdict"); verdict != policyVerdictOK {
+		g.t.Fatalf("verdict publicado %q, want %q (%s)", verdict, policyVerdictOK, string(MarshalJS(card)))
+	}
+}
+
+// verdictIsRecorded reads the row back as the owner: the upsert is the write
+// that 0012 did not cover, so the step is incomplete unless the verdict landed.
+func (g *grantFlow) verdictIsRecorded() {
+	var verdict string
+	err := g.owner.QueryRow("SELECT verdict FROM quote_policy WHERE quote_id=(SELECT quote_id FROM confirmations WHERE id=?)",
+		g.confirmationID).Scan(&verdict)
+	if err != nil {
+		g.t.Fatalf("el veredicto no quedó guardado: %v", err)
+	}
+	if verdict != policyVerdictOK {
+		g.t.Fatalf("veredicto guardado %q, want %q", verdict, policyVerdictOK)
+	}
+}
+
+// TestGrantsFlowServesTheProductAsRuntimeRole runs the flow above as the runtime
+// role against a two-role PostgreSQL. A GRANT the matrix is missing fails here
+// with a 42501 on the exact step that needed it.
+func TestGrantsFlowServesTheProductAsRuntimeRole(t *testing.T) {
+	f := newGrantsFixture(t)
+	f.migrateAsOwner(t)
+
+	cfg := DefaultConfig()
+	cfg.Backend = DialectPostgres
+	cfg.DatabaseURL = f.appDSN
+	cfg.PGAutoMigrate = false
+	app, err := New(cfg, f.appDSN, nil)
+	if err != nil {
+		t.Fatalf("la app no arranca con el rol runtime: %v", err)
+	}
+	defer app.Close()
+	srv := httptest.NewServer(app.Handler())
+	defer srv.Close()
+
+	flow := &grantFlow{t: t, srv: srv, owner: f.ownerPool(t)}
+	for _, step := range grantsFlowSteps() {
+		t.Run(step.name, func(t *testing.T) {
+			flow.t = t
+			step.run(flow)
+		})
+	}
+}
+
+// TestGrantsFlowShoutsWhenTheVerdictCannotBeSaved is the other half of 0013: with
+// the grant taken away, the swap must fail saying it could not save the verdict,
+// not three layers up as POLICY_UNAVAILABLE. That misleading code is what made
+// the missing GRANT take a round of Infra debugging to find.
+func TestGrantsFlowShoutsWhenTheVerdictCannotBeSaved(t *testing.T) {
+	f := newGrantsFixture(t)
+	f.migrateAsOwner(t)
+	owner := f.ownerPool(t)
+	if _, err := owner.DB.Exec(`REVOKE UPDATE ON TABLE quote_policy FROM ` + quoteIdent(f.appRole)); err != nil {
+		t.Fatalf("revoke UPDATE quote_policy: %v", err)
+	}
+
+	cfg := DefaultConfig()
+	cfg.Backend = DialectPostgres
+	cfg.DatabaseURL = f.appDSN
+	cfg.PGAutoMigrate = false
+	app, err := New(cfg, f.appDSN, nil)
+	if err != nil {
+		t.Fatalf("la app no arranca con el rol runtime: %v", err)
+	}
+	defer app.Close()
+	srv := httptest.NewServer(app.Handler())
+	defer srv.Close()
+	user := mkUser(t, srv, "grants-nosave@test.dev")
+
+	st, body := doJSON(t, srv, "POST", "/api/v1/chat/message", `{"message":"Invertí 10 USD en el S&P 500"}`, user.headers())
+	if st != 500 {
+		t.Fatalf("POST /api/v1/chat/message = %d %s", st, body)
+	}
+	if !strings.Contains(body, "POLICY_NOT_RECORDED") {
+		t.Fatalf("el error no nombra el problema real: %s", body)
+	}
+	if strings.Contains(body, "POLICY_UNAVAILABLE") {
+		t.Fatalf("el error sigue disfrazado de POLICY_UNAVAILABLE: %s", body)
+	}
+}
+
 // TestGrantsMigrationDownKeepsPreexisting covers the down: it must return only
 // what 0012 granted, leave a privilege that was already there, and not block a
 // second migrate.
@@ -306,6 +433,51 @@ func TestGrantsMigrationDownKeepsPreexisting(t *testing.T) {
 	}
 	if !has {
 		t.Fatal("volver a aplicar 0012 no recreó migration_grant_audit")
+	}
+}
+
+// TestQuotePolicyGrantDownReturnsOnlyItsOwnBit: the 0013 down returns the UPDATE
+// it granted, leaves the rest of the matrix alone, and does not take the audit
+// ledger with it — that table belongs to 0012.
+func TestQuotePolicyGrantDownReturnsOnlyItsOwnBit(t *testing.T) {
+	f := newGrantsFixture(t)
+	f.migrateAsOwner(t)
+	owner := f.ownerPool(t)
+
+	priv := func(table, p string) bool {
+		t.Helper()
+		var has bool
+		if err := owner.QueryRow("SELECT has_table_privilege($1, $2, $3)", f.appRole, "public."+table, p).Scan(&has); err != nil {
+			t.Fatalf("has_table_privilege %s %s: %v", table, p, err)
+		}
+		return has
+	}
+	if !priv("quote_policy", "UPDATE") {
+		t.Fatal("el up de 0013 no concedió UPDATE sobre quote_policy")
+	}
+
+	runMigrationBody(t, owner, "0013_grants_quote_policy.down.sql", f.appRole)
+
+	if priv("quote_policy", "UPDATE") {
+		t.Fatal("el down dejó colgado el UPDATE que concedió 0013")
+	}
+	if !priv("quote_policy", "INSERT") || !priv("quote_policy", "SELECT") {
+		t.Fatal("el down se llevó permisos que no eran suyos")
+	}
+	if !priv("address_book", "UPDATE") {
+		t.Fatal("el down de 0013 tocó la matriz de otra tabla")
+	}
+	var ledger bool
+	if err := owner.QueryRow("SELECT to_regclass('public.migration_grant_audit') IS NOT NULL").Scan(&ledger); err != nil {
+		t.Fatalf("to_regclass: %v", err)
+	}
+	if !ledger {
+		t.Fatal("el down de 0013 borró migration_grant_audit, que es de la 0012")
+	}
+
+	runMigrationBody(t, owner, "0013_grants_quote_policy.sql", f.appRole)
+	if !priv("quote_policy", "UPDATE") {
+		t.Fatal("volver a aplicar 0013 no restituyó el UPDATE")
 	}
 }
 

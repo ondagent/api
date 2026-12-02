@@ -415,7 +415,10 @@ func (a *App) createConfirmation(userID, walletID, quoteID, rawIntent, symbol, s
 	// decided and the confirmation cannot be credited on a verdict that is not ok.
 	if a.execMode() == execModePaper {
 		verdict := a.paperPolicyVerdict(userID, walletID, q)
-		a.recordPolicy(q.Str("id"), verdict)
+		if err := a.recordPolicy(q.Str("id"), verdict); err != nil {
+			return nil, makeErr("POLICY_NOT_RECORDED",
+				"No pude guardar el veredicto de política de la cotización: "+errMsg(err), 500)
+		}
 		if verdict.Verdict != policyVerdictOK {
 			return nil, makeErr("TX_POLICY_VIOLATION",
 				"La cotización paper no pasó la política de seguridad: "+strings.Join(verdict.Reasons, ", "), 422)

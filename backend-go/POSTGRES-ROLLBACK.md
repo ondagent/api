@@ -123,6 +123,18 @@ Después de un down, `onda-api migrate` la vuelve a aplicar completa (el down bo
 `schema_migrations`). El ensayo arriba-abajo-arriba con dos roles reales corre en la suite
 PostgreSQL (`pg_grants_test.go`).
 
+**Orden con `0013_grants_quote_policy`:** primero la `0013`, después la `0012`. La `0013` escribe
+su renglón en `migration_grant_audit`, la tabla que crea la `0012`, y el down de la `0012` la
+borra; si se revierte al revés, el down de la `0013` no encuentra el libro y avisa con un
+`NOTICE` en vez de devolver el `UPDATE` de `quote_policy`. La `0013` concede sólo el `UPDATE`
+que necesita el upsert de `quote_policy`:
+
+```bash
+psql "$DATABASE_URL" \
+  -c "SET onda.app_role = 'onda_app'" \
+  -f backend-go/internal/onda/migrations/postgres/0013_grants_quote_policy.down.sql
+```
+
 ## 6. Qué se probó (local, Docker, PostgreSQL 17, datos sintéticos)
 
 - `TestRollbackRoundTrip`: base SQLite creado por la aplicación → import → escrituras reales
