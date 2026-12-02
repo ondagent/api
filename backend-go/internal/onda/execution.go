@@ -137,7 +137,13 @@ func (a *App) prepareSigning(c *Row) (JObj, error) {
 		_ = a.failReal(c, "", "POLICY_UNAVAILABLE", errMsg(err))
 		return nil, err
 	}
-	a.recordPolicy(q.Str("id"), policy)
+	if err := a.recordPolicy(q.Str("id"), policy); err != nil {
+		// Without the verdict on record there is nothing to publish at the gate
+		// and nothing to audit later: fail here rather than sign on a policy
+		// nobody can read back.
+		_ = a.failReal(c, "", "POLICY_NOT_RECORDED", "No pude guardar el veredicto de política: "+errMsg(err))
+		return nil, makeErr("POLICY_NOT_RECORDED", "No pude guardar el veredicto de política: "+errMsg(err), 500)
+	}
 	if policy.Verdict != policyVerdictOK {
 		return nil, a.failReal(c, "", "TX_POLICY_VIOLATION",
 			"La transacción de Jupiter no pasó la política de seguridad: "+strings.Join(policy.Reasons, ", "))

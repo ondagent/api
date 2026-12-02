@@ -515,11 +515,13 @@ func (a *App) tokenAmount(cfg *Config, key string) (string, error) {
 	return amount, nil
 }
 
-// recordPolicy stores the verdict next to its quote, so the gate can publish
-// what was decided before the user signs.
-func (a *App) recordPolicy(quoteID string, v *PolicyVerdict) {
+// recordPolicy stores the verdict that decided a quote. It returns the write
+// error instead of swallowing it: a verdict that never reached the database is
+// indistinguishable, further up, from a policy that never ran, and that is how a
+// missing GRANT turned into a misleading POLICY_UNAVAILABLE.
+func (a *App) recordPolicy(quoteID string, v *PolicyVerdict) error {
 	if quoteID == "" || v == nil {
-		return
+		return nil
 	}
 	reasons := strings.Join(v.Reasons, " | ")
 	programs := strings.Join(v.Programs, ",")
@@ -527,9 +529,10 @@ func (a *App) recordPolicy(quoteID string, v *PolicyVerdict) {
 	for _, d := range v.Deltas {
 		deltas = append(deltas, O(F("account", d.Account), F("pre", d.Pre), F("post", d.Post)))
 	}
-	a.db.Run("INSERT INTO quote_policy(quote_id,verdict,reasons,programs,deltas,simulated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(quote_id) DO UPDATE SET verdict=?,reasons=?,programs=?,deltas=?,simulated_at=?",
+	_, err := a.db.RunE("INSERT INTO quote_policy(quote_id,verdict,reasons,programs,deltas,simulated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(quote_id) DO UPDATE SET verdict=?,reasons=?,programs=?,deltas=?,simulated_at=?",
 		quoteID, v.Verdict, reasons, programs, string(MarshalJS(deltas)), v.SimulatedAt,
 		v.Verdict, reasons, programs, string(MarshalJS(deltas)), v.SimulatedAt)
+	return err
 }
 
 // policyOf reads the stored verdict of a quote, if there is one.
