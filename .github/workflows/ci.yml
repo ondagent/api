@@ -5,6 +5,11 @@ on:
     branches: [main]
   push:
     branches: [main]
+  # Manual entry point: a branch whose pull_request events GitHub drops can
+  # still be verified without faking a PR event or touching the code.
+  # Dispatch it on the pull request branch, never on main: a completed CI run on
+  # main would start the deploy workflow through its workflow_run trigger.
+  workflow_dispatch:
 
 permissions:
   contents: read
