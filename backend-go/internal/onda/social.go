@@ -142,6 +142,9 @@ func (a *App) socialProfile(ctx *reqCtx, handle string) (string, *Row, string, e
 	if targetID == "" {
 		return "", nil, "", makeErr("PROFILE_NOT_FOUND", "No encontramos ese perfil", 404)
 	}
+	if targetID != ctx.userID && a.blockedBetween(ctx.userID, targetID) {
+		return "", nil, "", makeErr("PROFILE_NOT_FOUND", "No encontramos ese perfil", 404)
+	}
 	profile := a.profileRow(targetID)
 	if profile == nil {
 		return "", nil, "", makeErr("PROFILE_NOT_FOUND", "No encontramos ese perfil", 404)
@@ -298,7 +301,7 @@ func (a *App) handleFriendRequest(w http.ResponseWriter, r *http.Request) error 
 	}
 	handle := JSStrValue(nz(bodyField(body, "handle")))
 	targetID, _ := a.userByHandle(handle)
-	if targetID == "" || targetID == ctx.userID {
+	if targetID == "" || targetID == ctx.userID || a.blockedBetween(ctx.userID, targetID) {
 		return makeErr("PROFILE_NOT_FOUND", "No encontramos ese perfil", 404)
 	}
 	lo, hi := ctx.userID, targetID
@@ -420,7 +423,7 @@ func (a *App) handleFollow(w http.ResponseWriter, r *http.Request) error {
 		return errAlreadyWritten
 	}
 	targetID, _ := a.userByHandle(r.PathValue("handle"))
-	if targetID == "" || targetID == ctx.userID {
+	if targetID == "" || targetID == ctx.userID || a.blockedBetween(ctx.userID, targetID) {
 		return makeErr("PROFILE_NOT_FOUND", "No encontramos ese perfil", 404)
 	}
 	profile := a.profileRow(targetID)
@@ -451,6 +454,76 @@ func (a *App) handleUnfollow(w http.ResponseWriter, r *http.Request) error {
 	}
 	a.db.Run("DELETE FROM follows WHERE follower_id=? AND leader_id=?", ctx.userID, targetID)
 	writeJSON(w, 200, O(F("handle", r.PathValue("handle")), F("following", false)))
+	return nil
+}
+
+// blockedBetween reports a block in either direction. A block hides both users
+// from each other and is never disclosed: the answer is the same 404.
+func (a *App) blockedBetween(aID, bID string) bool {
+	return a.db.GetRow("SELECT user_id FROM blocks WHERE (user_id=? AND blocked_user_id=?) OR (user_id=? AND blocked_user_id=?)", aID, bID, bID, aID) != nil
+}
+
+// cancelCopyBetween drops the copy subscriptions in both directions and gives
+// back whatever their pending proposals still held.
+func (a *App) cancelCopyBetween(aID, bID string) {
+	subs := a.db.AllRows("SELECT * FROM copy_subscriptions WHERE state=? AND ((follower_id=? AND leader_id=?) OR (follower_id=? AND leader_id=?))",
+		copyStateActive, aID, bID, bID, aID)
+	for _, sub := range subs {
+		a.db.Run("UPDATE copy_subscriptions SET state=? WHERE id=?", copyStateCancelled, sub.Str("id"))
+		a.releaseProposalsOf(sub.Str("id"), "blocked")
+	}
+}
+
+// handleBlock hides two users from each other and dissolves every tie between
+// them: the friendship, the follows in both directions and the copy in both.
+func (a *App) handleBlock(w http.ResponseWriter, r *http.Request) error {
+	w.Header().Set("cache-control", "no-store")
+	ctx := &reqCtx{}
+	if err := a.auth(r, ctx); err != nil {
+		return err
+	}
+	if err := csrfCheck(r, ctx); err != nil {
+		return err
+	}
+	if _, ok := a.bodyFor(w, r); !ok {
+		return errAlreadyWritten
+	}
+	other := r.PathValue("userId")
+	if other == "" || other == ctx.userID {
+		return makeErr("NOT_FOUND", "No encontramos ese perfil", 404)
+	}
+	if a.db.GetRow("SELECT id FROM users WHERE id=? AND deleted_at IS NULL", other) == nil {
+		return makeErr("NOT_FOUND", "No encontramos ese perfil", 404)
+	}
+	a.db.Run("INSERT INTO blocks(user_id,blocked_user_id,created_at) VALUES(?,?,?) ON CONFLICT(user_id,blocked_user_id) DO NOTHING", ctx.userID, other, NowIso())
+	lo, hi := ctx.userID, other
+	if lo > hi {
+		lo, hi = hi, lo
+	}
+	a.db.Run("DELETE FROM friend_edges WHERE user_a=? AND user_b=?", lo, hi)
+	a.db.Run("DELETE FROM follows WHERE (follower_id=? AND leader_id=?) OR (follower_id=? AND leader_id=?)", ctx.userID, other, other, ctx.userID)
+	a.cancelCopyBetween(ctx.userID, other)
+	AppendAudit(a.db, nil, &ctx.userID, "blocked", O(F("other", other)))
+	writeJSON(w, 200, O(F("blockedUserId", other), F("blocked", true)))
+	return nil
+}
+
+func (a *App) handleUnblock(w http.ResponseWriter, r *http.Request) error {
+	w.Header().Set("cache-control", "no-store")
+	ctx := &reqCtx{}
+	if err := a.auth(r, ctx); err != nil {
+		return err
+	}
+	if err := csrfCheck(r, ctx); err != nil {
+		return err
+	}
+	if _, ok := a.bodyFor(w, r); !ok {
+		return errAlreadyWritten
+	}
+	other := r.PathValue("userId")
+	a.db.Run("DELETE FROM blocks WHERE user_id=? AND blocked_user_id=?", ctx.userID, other)
+	AppendAudit(a.db, nil, &ctx.userID, "unblocked", O(F("other", other)))
+	writeJSON(w, 200, O(F("blockedUserId", other), F("blocked", false)))
 	return nil
 }
 

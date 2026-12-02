@@ -349,6 +349,10 @@ func (db *DB) initSchema() error {
 		`CREATE INDEX IF NOT EXISTS friend_edges_user_a ON friend_edges(user_a)`,
 		`CREATE INDEX IF NOT EXISTS friend_edges_user_b ON friend_edges(user_b)`,
 		`CREATE TABLE IF NOT EXISTS follows(follower_id TEXT NOT NULL,leader_id TEXT NOT NULL,created_at TEXT NOT NULL,PRIMARY KEY(follower_id,leader_id))`,
+		// E5b blocking (migration 0010 on PostgreSQL). A block in either
+		// direction makes the two users invisible to each other.
+		`CREATE TABLE IF NOT EXISTS blocks(user_id TEXT NOT NULL,blocked_user_id TEXT NOT NULL,created_at TEXT NOT NULL,PRIMARY KEY(user_id,blocked_user_id))`,
+		`CREATE INDEX IF NOT EXISTS blocks_blocked ON blocks(blocked_user_id)`,
 		`CREATE TABLE IF NOT EXISTS copy_subscriptions(id TEXT PRIMARY KEY,follower_id TEXT NOT NULL,leader_id TEXT NOT NULL,cap_usd REAL NOT NULL,state TEXT NOT NULL,created_at TEXT NOT NULL,UNIQUE(follower_id,leader_id))`,
 		`CREATE TABLE IF NOT EXISTS copy_proposals(id TEXT PRIMARY KEY,subscription_id TEXT NOT NULL,leader_confirmation_id TEXT,follower_confirmation_id TEXT,reserved_usd REAL NOT NULL,state TEXT NOT NULL,created_at TEXT NOT NULL,expires_at TEXT)`,
 		`CREATE INDEX IF NOT EXISTS copy_proposals_subscription ON copy_proposals(subscription_id)`,

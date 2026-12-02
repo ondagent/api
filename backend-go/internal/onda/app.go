@@ -124,6 +124,7 @@ func (a *App) startSweepers() {
 		func() {
 			defer func() { _ = recover() }()
 			a.ExpireStaleConfirmations(0)
+			a.expireCopyProposals(NowMs())
 		}()
 	})
 	var stop3 func()
@@ -289,6 +290,11 @@ func (a *App) Handler() http.Handler {
 		register("GET /api/v1/users/{handle}/portfolio", a.wrapErr(a.handleGetPortfolio))
 		register("POST /api/v1/follows/{handle}", a.wrapErr(a.handleFollow))
 		register("DELETE /api/v1/follows/{handle}", a.wrapErr(a.handleUnfollow))
+		register("POST /api/v1/copy", a.wrapErr(a.handleCreateCopy))
+		register("DELETE /api/v1/copy/{leaderHandle}", a.wrapErr(a.handleDeleteCopy))
+		register("GET /api/v1/copy/proposals", a.wrapErr(a.handleCopyProposals))
+		register("POST /api/v1/blocks/{userId}", a.wrapErr(a.handleBlock))
+		register("DELETE /api/v1/blocks/{userId}", a.wrapErr(a.handleUnblock))
 	}
 	register("POST /api/v1/quotes", a.wrapErr(a.handleCreateQuoteRoute))
 	register("POST /api/v1/chat/message", a.wrapErr(a.handleChat))
@@ -1614,6 +1620,7 @@ func (a *App) handleReject(w http.ResponseWriter, r *http.Request) error {
 		return makeErr("CONFIRMATION_NOT_REJECTABLE", "Estado "+c.Str("status")+" no rechazable", 409)
 	}
 	a.db.Run("UPDATE confirmations SET status='rejected', decided_at=?, decided_by=? WHERE id=?", NowIso(), ctx.userID, c.Str("id"))
+	a.releaseCopyProposalsFor(c.Str("id"), "rejected")
 	AppendAudit(a.db, strPtr(c.Str("id")), &ctx.userID, "rejected", O(F("decidedBy", ctx.userID)))
 	a.hub.Confirmation(ctx.userID, a.db.GetRow("SELECT * FROM confirmations WHERE id=?", c.Str("id")))
 	writeJSON(w, 200, O(

@@ -147,6 +147,47 @@ func TestFriendRequestCannotAcceptItself(t *testing.T) {
 	}
 }
 
+// TestBlockHidesAndDissolvesTies: a block joins the matrix as the strongest
+// case. From then on the profile answers 404 in both directions and every tie
+// between the two users is gone, including the copy in both directions.
+func TestBlockHidesAndDissolvesTies(t *testing.T) {
+	_, srv, actors := socialApp(t)
+	owner, friend := actors[0], actors[1]
+	if st, body := doJSON(t, srv, "PATCH", "/api/v1/me/visibility", `{"portfolio":"public"}`, owner.user.headers()); st != 200 {
+		t.Fatalf("visibility: %d %s", st, body)
+	}
+	request := mustParse(t, mustDo(t, srv, "POST", "/api/v1/friends/requests", fmt.Sprintf(`{"handle":%q}`, friend.handle), owner.user.headers()))
+	if st, body := doJSON(t, srv, "POST", "/api/v1/friends/requests/"+strField(request, "id")+"/accept", "", friend.user.headers()); st != 200 {
+		t.Fatalf("accept: %d %s", st, body)
+	}
+	if st, body := doJSON(t, srv, "POST", "/api/v1/copy", fmt.Sprintf(`{"leaderHandle":%q,"capUsd":5}`, owner.handle), friend.user.headers()); st != 201 {
+		t.Fatalf("copy: %d %s", st, body)
+	}
+
+	if st, body := doJSON(t, srv, "POST", "/api/v1/blocks/"+owner.id, "", friend.user.headers()); st != 200 {
+		t.Fatalf("block: %d %s", st, body)
+	}
+	if st, _ := doJSON(t, srv, "GET", "/api/v1/users/"+owner.handle, "", friend.user.headers()); st != 404 {
+		t.Fatalf("el bloqueado sigue viendo el perfil: %d", st)
+	}
+	if st, _ := doJSON(t, srv, "GET", "/api/v1/users/"+friend.handle, "", owner.user.headers()); st != 404 {
+		t.Fatalf("el perfil del que bloqueó también desaparece: %d", st)
+	}
+	// The subscription is gone with the block, and copying again is refused.
+	if st, _ := doJSON(t, srv, "POST", "/api/v1/copy", fmt.Sprintf(`{"leaderHandle":%q,"capUsd":5}`, owner.handle), friend.user.headers()); st != 404 {
+		t.Fatalf("copy sobre bloqueado: %d", st)
+	}
+	if st, _ := doJSON(t, srv, "DELETE", "/api/v1/copy/"+owner.handle, "", friend.user.headers()); st != 404 {
+		t.Fatalf("la suscripción tiene que haberse cancelado: %d", st)
+	}
+	if st, body := doJSON(t, srv, "DELETE", "/api/v1/blocks/"+owner.id, "", friend.user.headers()); st != 200 {
+		t.Fatalf("unblock: %d %s", st, body)
+	}
+	if st, _ := doJSON(t, srv, "GET", "/api/v1/users/"+owner.handle, "", friend.user.headers()); st != 200 {
+		t.Fatalf("tras desbloquear sigue oculto: %d", st)
+	}
+}
+
 // TestSocialFollowRequiresPublic: a follow on a private profile is refused with
 // the documented code, and a public one is accepted.
 func TestSocialFollowRequiresPublic(t *testing.T) {
