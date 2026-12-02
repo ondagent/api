@@ -154,3 +154,19 @@ Errores: `PROOF_REQUIRED` 409 (bind declarativo con el flag prendido), `PROOF_IN
 ### Datos (migración `0005_wallet_binding.sql`)
 
 `wallets.bound_at`, `wallets.unbound_at`, índice único parcial `one_active_wallet_per_address` y `wallet_challenges(id, user_id, address, network, nonce_hash UNIQUE, message, origin, expires_at, used_at, created_at)`. Reversión transaccional en `0005_wallet_binding.down.sql`.
+
+## Una dirección, un dueño (v0.21.0)
+
+Una dirección con vinculación activa pertenece a una sola cuenta. Un segundo usuario
+que intenta atar la misma wallet recibe `WALLET_ALREADY_BOUND` 409 con la instrucción
+de desvincularla desde la cuenta dueña o usar otra wallet. Desvincular libera la
+dirección: la fila queda como rastro con `unbound_at`, y el índice único es parcial
+sobre las vinculaciones activas, así que una dirección desvinculada puede atarse de
+nuevo — por su dueño anterior o por otra cuenta.
+
+El motivo no es cosmético: el contador diario se cuenta por usuario, así que dos
+cuentas sobre la misma wallet tendrían dos topes sobre los mismos fondos. La migración
+`0011_wallet_address_owner` no resuelve duplicados existentes en silencio: si la base
+ya tiene una dirección atada por dos cuentas, aborta nombrando las direcciones y deja
+el esquema como estaba. La consulta para listarlas y el `UPDATE` para liberarlas están
+en el encabezado del `.sql`.

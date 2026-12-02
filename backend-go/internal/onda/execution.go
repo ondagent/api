@@ -53,9 +53,15 @@ func (a *App) bindConnectedWallet(userID, address, network string) (*Row, error)
 	if existing := a.connectedWalletRow(userID, address); existing != nil {
 		return existing, nil
 	}
+	if other := a.db.GetRow("SELECT user_id FROM wallets WHERE solana_address=? AND unbound_at IS NULL AND user_id<>?", address, userID); other != nil {
+		return nil, makeErr("WALLET_ALREADY_BOUND", walletAlreadyBoundMessage, 409)
+	}
 	id := ID()
 	if _, err := a.db.Exec("INSERT INTO wallets(id,user_id,provider,mode,solana_address,created_at) VALUES(?,?,?,?,?,?)",
 		id, userID, walletProviderConnected, walletModeConnected, address, NowIso()); err != nil {
+		if isUniqueViolation(err) {
+			return nil, makeErr("WALLET_ALREADY_BOUND", walletAlreadyBoundMessage, 409)
+		}
 		return nil, err
 	}
 	return a.db.GetRow("SELECT * FROM wallets WHERE id=?", id), nil

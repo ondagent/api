@@ -26,7 +26,7 @@ import (
 // two replicas never race to alter the same schema.
 
 // ExpectedPostgresSchemaVersion is the migration the binary was built for.
-const ExpectedPostgresSchemaVersion = "0010_blocks"
+const ExpectedPostgresSchemaVersion = "0011_wallet_address_owner"
 
 //go:embed migrations/postgres/*.sql
 var pgMigrationsFS embed.FS
@@ -42,6 +42,7 @@ var requiredPostgresTables = []string{
 	"paper_plan_revisions", "paper_plan_proposals", "paper_plan_requests", "paper_plan_offers",
 	"auth_tokens", "login_attempts", "daily_limit_usage", "wallet_challenges",
 	"address_book", "deposit_events", "transfers", "asset_catalog", "quote_policy",
+	"one_owner_per_wallet_address",
 }
 
 // OpenPg opens the shared PostgreSQL backend. It pings, optionally migrates,
@@ -132,7 +133,7 @@ func (db *DB) VerifyPostgresSchema() error {
 	}
 	var missing []string
 	for _, t := range requiredPostgresTables {
-		if t == "one_pending_per_user" {
+		if strings.HasPrefix(t, "one_") {
 			var n int
 			if err := db.DB.QueryRow("SELECT COUNT(*) FROM pg_indexes WHERE schemaname=current_schema() AND indexname=$1", t).Scan(&n); err != nil {
 				return err
