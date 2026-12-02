@@ -1,6 +1,7 @@
 package onda
 
 import (
+	"crypto/subtle"
 	"fmt"
 	"net/http"
 	"strings"
@@ -42,6 +43,8 @@ const (
 	opsPolicyThreshold   = 1
 
 	opsEvaluateMs = 60000
+	// Probes within this window share one evaluation.
+	opsCacheMs = 30000
 )
 
 // opsDeliveryCodes are the failures that happen after a signature could exist.
@@ -164,25 +167,73 @@ func (a *App) logOpsAlerts(snap *OpsSnapshot) {
 func (a *App) startOpsAlerts() func() {
 	return every(opsEvaluateMs, func() {
 		defer func() { _ = recover() }()
-		a.logOpsAlerts(a.evaluateOpsAlerts())
+		snap := a.evaluateOpsAlerts()
+		a.opsMu.Lock()
+		a.opsSnap, a.opsSnapAt = snap, NowMs()
+		a.opsMu.Unlock()
+		a.logOpsAlerts(snap)
 	})
 }
 
 // opsAuthorized is the only gate: a shared token, never a session. Without a
-// configured token the routes do not exist at all.
+// configured token the routes do not exist at all. The comparison is constant
+// time so a wrong token cannot be found byte by byte.
 func (a *App) opsAuthorized(r *http.Request) bool {
 	if a.cfg.OpsToken == "" {
 		return false
 	}
-	return r.Header.Get("x-onda-ops-token") == a.cfg.OpsToken
+	given := r.Header.Get("x-onda-ops-token")
+	return subtle.ConstantTimeCompare([]byte(given), []byte(a.cfg.OpsToken)) == 1
 }
 
 func (a *App) requireOps(w http.ResponseWriter, r *http.Request) bool {
+	// Attempts are counted per caller so the token cannot be brute forced even
+	// if it were short.
+	key := "ops:" + a.clientHost(r)
+	if err := a.rateLimit(key, 60, 60000); err != nil {
+		writeJSON(w, 429, O(F("error", "RATE_LIMITED"), F("message", "Demasiados intentos")))
+		return false
+	}
 	if !a.opsAuthorized(r) {
 		writeJSON(w, 401, O(F("error", "OPS_UNAUTHORIZED"), F("message", "Falta el token de operación")))
 		return false
 	}
 	return true
+}
+
+// clientHost is the caller behind the ingress: the forwarded hop when the
+// deployment trusts its proxy, the socket address otherwise.
+func (a *App) clientHost(r *http.Request) string {
+	if a.cfg.TrustProxy {
+		if fwd := r.Header.Get("x-forwarded-for"); fwd != "" {
+			if comma := strings.IndexByte(fwd, ','); comma > 0 {
+				return strings.TrimSpace(fwd[:comma])
+			}
+			return strings.TrimSpace(fwd)
+		}
+	}
+	host, _, err := strings.Cut(r.RemoteAddr, ":")
+	if !err {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+// cachedOpsAlerts reuses an evaluation younger than maxAgeMs, so a scraper
+// polling every few seconds does not turn into a count over confirmations every
+// few seconds. The sweeper always computes.
+func (a *App) cachedOpsAlerts(maxAgeMs int64) *OpsSnapshot {
+	a.opsMu.Lock()
+	snap, at := a.opsSnap, a.opsSnapAt
+	a.opsMu.Unlock()
+	if snap != nil && NowMs()-at < maxAgeMs {
+		return snap
+	}
+	fresh := a.evaluateOpsAlerts()
+	a.opsMu.Lock()
+	a.opsSnap, a.opsSnapAt = fresh, NowMs()
+	a.opsMu.Unlock()
+	return fresh
 }
 
 // handleOpsAlerts serves the current evaluation, recomputed per call so an
@@ -192,7 +243,7 @@ func (a *App) handleOpsAlerts(w http.ResponseWriter, r *http.Request) {
 	if !a.requireOps(w, r) {
 		return
 	}
-	writeJSON(w, 200, a.evaluateOpsAlerts().JSON())
+	writeJSON(w, 200, a.cachedOpsAlerts(opsCacheMs).JSON())
 }
 
 // handleOpsMetrics serves the same numbers in Prometheus text format, so a
@@ -202,7 +253,7 @@ func (a *App) handleOpsMetrics(w http.ResponseWriter, r *http.Request) {
 	if !a.requireOps(w, r) {
 		return
 	}
-	snap := a.evaluateOpsAlerts()
+	snap := a.cachedOpsAlerts(opsCacheMs)
 	var b strings.Builder
 	fmt.Fprintf(&b, "# HELP onda_alert_firing 1 when the alert is firing, 0 otherwise.\n")
 	fmt.Fprintf(&b, "# TYPE onda_alert_firing gauge\n")

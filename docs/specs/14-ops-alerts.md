@@ -36,7 +36,14 @@ token ausente o distinto responde `401 OPS_UNAUTHORIZED`. Nunca usan sesión de
 usuario: son probes de operador, no de cliente.
 
 El contenido es sólo agregados: conteos y umbrales. No se publica ningún id de
-usuario, dirección, firma ni monto.
+usuario, dirección, firma ni monto. La comparación del token es en tiempo
+constante y cada llamada se cuenta por origen (60 por minuto) para que el probe
+no se pueda adivinar por fuerza bruta.
+
+Una evaluación cuesta un `COUNT` sobre `confirmations`, así que las llamadas
+dentro de la misma ventana de 30 segundos comparten el resultado: el sweeper
+calcula cada minuto y un scraper que consulta cada pocos segundos no suma
+consultas.
 
 ## Lo que no cubren
 

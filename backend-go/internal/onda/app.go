@@ -38,8 +38,10 @@ type App struct {
 
 	// opsState remembers the last state per alert so a transition is logged once
 	// instead of on every sweep.
-	opsMu    sync.Mutex
-	opsState map[string]string
+	opsMu     sync.Mutex
+	opsState  map[string]string
+	opsSnap   *OpsSnapshot
+	opsSnapAt int64
 }
 
 type rateBucket struct {
