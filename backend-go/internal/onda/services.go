@@ -556,6 +556,7 @@ func (a *App) ExecuteConfirmation(confirmationID string) (*Row, error) {
 			ID(), orderRowID, "paper", nil, nil, nil, nil, detail, simJSON, simMode, NowIso())
 		a.db.Run("UPDATE orders SET status='failed' WHERE id=?", orderRowID)
 		a.db.Run("UPDATE confirmations SET status='failed', error_code=?, executed_at=? WHERE id=?", code, NowIso(), cid)
+		a.releaseCopyProposalsFor(cid, code)
 		AppendAudit(a.db, &cid, &uid, "failed", O(F("code", code), F("detail", detail)))
 		failed := a.db.GetRow("SELECT * FROM confirmations WHERE id=?", cid)
 		a.hub.Confirmation(uid, failed)
@@ -652,6 +653,7 @@ func (a *App) ExecuteConfirmation(confirmationID string) (*Row, error) {
 	AppendAudit(a.db, &cid, &uid, "executed", O(F("simulationMode", simMode), F("creditedAtomic", c.Str("quoted_out_atomic"))))
 	executed := a.db.GetRow("SELECT * FROM confirmations WHERE id=?", cid)
 	a.hub.Confirmation(uid, executed)
+	a.afterPaperExecution(executed)
 	return executed, nil
 }
 
