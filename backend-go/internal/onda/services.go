@@ -409,6 +409,18 @@ func (a *App) createConfirmation(userID, walletID, quoteID, rawIntent, symbol, s
 	} else {
 		a.supersedePending(userID, nil)
 	}
+	// The paper swap is judged by the same policy the real path runs, with the
+	// deltas supplied from the reference prices and the user's paper accounts.
+	// Its verdict is recorded like a real one, so the gate publishes what was
+	// decided and the confirmation cannot be credited on a verdict that is not ok.
+	if a.execMode() == execModePaper {
+		verdict := a.paperPolicyVerdict(userID, walletID, q)
+		a.recordPolicy(q.Str("id"), verdict)
+		if verdict.Verdict != policyVerdictOK {
+			return nil, makeErr("TX_POLICY_VIOLATION",
+				"La cotización paper no pasó la política de seguridad: "+strings.Join(verdict.Reasons, ", "), 422)
+		}
+	}
 	cID := ID()
 	created := NowIso()
 	booked := 0.0
@@ -609,6 +621,11 @@ func (a *App) ExecuteConfirmation(confirmationID string) (*Row, error) {
 	// The amount-only credit belongs to the local fixture transport and nowhere
 	// else: with a real or injected upstream, a quote without a transaction is
 	// still a quote nobody simulated, and it must not credit anything.
+	if a.execMode() == execModePaper {
+		if v := a.policyOf(q.Str("id")); v == nil || v.Verdict != policyVerdictOK {
+			return fail("POLICY_UNAVAILABLE", "La cotización paper no tiene un veredicto de política vigente", nil, nil)
+		}
+	}
 	simulatedCredit := !hasTx && a.SimulatedUpstream()
 	if !hasTx && !simulatedCredit {
 		return fail("NO_TRANSACTION", "La quote no trajo transacción de Jupiter para simular", nil, nil)

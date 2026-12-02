@@ -2,6 +2,7 @@ package onda
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -162,7 +163,9 @@ func TestBootCheckFailsClosedOnAnUnverifiedMint(t *testing.T) {
 
 // TestPaperQuoteWithoutAmountFailsClosed: the simulated transport answers with
 // an amount, so an empty amount can only come from a malformed quote. Paper may
-// skip the transaction, never the amount.
+// skip the transaction, never the amount, and since the paper confirmation is
+// judged by the policy before it exists, the rejection now lands at creation
+// with the policy saying it could not evaluate the swap.
 func TestPaperQuoteWithoutAmountFailsClosed(t *testing.T) {
 	app, err := New(DefaultConfig(), ":memory:", nil)
 	if err != nil {
@@ -179,20 +182,19 @@ func TestPaperQuoteWithoutAmountFailsClosed(t *testing.T) {
 	_, _ = app.db.Exec("INSERT INTO quotes(id,user_id,wallet_id,input_mint,output_mint,amount_in_atomic,quoted_out_atomic,min_out_atomic,slippage_bps,price_impact_pct,request_id,transaction_b64,expires_at,consumed_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
 		qid, user.id, user.walletID, USDC.Mint, Registry[0].Mint, "10000000", "", "",
 		50, 0.04, "req-y", nil, isoMs(NowMs()+30000), nil, NowIso())
+	ledgerBefore := len(app.db.AllRows("SELECT id FROM paper_ledger"))
 	conf, err := app.CreateConfirmation(user.id, user.walletID, qid, "manual", "SPYx", "buy", nil)
-	if err != nil {
-		t.Fatal(err)
+	if err == nil {
+		t.Fatalf("una quote paper sin monto creó la confirmación %q", conf.Str("id"))
 	}
-	app.db.Run("UPDATE confirmations SET status='confirmed' WHERE id=?", conf.Str("id"))
-	done, err := app.ExecuteConfirmation(conf.Str("id"))
-	if err != nil {
-		t.Fatal(err)
+	if !strings.Contains(err.Error(), "quote_amounts_missing") {
+		t.Fatalf("err = %v, esperaba que la política dijera quote_amounts_missing", err)
 	}
-	if done.Str("status") != "failed" || done.Str("error_code") != "NO_TRANSACTION" {
-		t.Fatalf("status %q code %q", done.Str("status"), done.Str("error_code"))
+	if n := len(app.db.AllRows("SELECT id FROM confirmations WHERE quote_id=?", qid)); n != 0 {
+		t.Fatalf("una quote sin monto dejó %d confirmaciones", n)
 	}
-	if n := len(app.db.AllRows("SELECT id FROM paper_ledger WHERE confirmation_id=?", conf.Str("id"))); n != 0 {
-		t.Fatalf("una quote sin monto acreditó %d filas del ledger", n)
+	if n := len(app.db.AllRows("SELECT id FROM paper_ledger")); n != ledgerBefore {
+		t.Fatalf("una quote sin monto movió el ledger de %d a %d filas", ledgerBefore, n)
 	}
 }
 
@@ -349,6 +351,148 @@ func TestPaperDisclosureSaysReferencePrices(t *testing.T) {
 	if !strings.Contains(MCPInstructions, "precios de referencia simulados") || strings.Contains(MCPInstructions, "precios reales") {
 		t.Fatalf("las instrucciones MCP describen mal el modo paper: %q", MCPInstructions)
 	}
+}
+
+// TestPaperSwapPublishesARealPolicyVerdict: the paper panel only confirms with a
+// verdict, and that verdict comes from the same policy the real path runs, over
+// deltas built from the reference prices and the user's own paper accounts.
+func TestPaperSwapPublishesARealPolicyVerdict(t *testing.T) {
+	poisonDefaultTransport(t)
+	app, err := New(DefaultConfig(), ":memory:", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	srv := httptest.NewServer(app.Handler())
+	defer srv.Close()
+	user := mkUser(t, srv, "policy-paper@test.dev")
+
+	card := proposedSwapPayload(t, srv, user, "10")
+	policy, _ := ObjGet(card, "policy").(JObj)
+	if policy == nil {
+		t.Fatalf("la tarjeta paper no trae policy: %s", string(MarshalJS(card)))
+	}
+	if verdict := JSStrValue(ObjGet(policy, "verdict")); verdict != policyVerdictOK {
+		t.Fatalf("policy.verdict %q, want ok (%s)", verdict, string(MarshalJS(policy)))
+	}
+	if simulated, ok := ObjGet(policy, "simulated").(bool); !ok || !simulated {
+		t.Fatal("el verdict paper debe declararse simulado")
+	}
+	if src := JSStrValue(ObjGet(policy, "priceSource")); src != "fixtures" {
+		t.Fatalf("policy.priceSource %q, want fixtures", src)
+	}
+	deltas, _ := ObjGet(policy, "balanceDeltas").([]any)
+	if len(deltas) != 2 {
+		t.Fatalf("balanceDeltas = %d, want 2 (%s)", len(deltas), string(MarshalJS(policy)))
+	}
+	first, _ := deltas[0].(JObj)
+	if pre := JSStrValue(ObjGet(first, "pre")); pre == "" {
+		t.Fatal("el delta no trae saldo previo: el verdict no evaluó nada")
+	}
+	planCheck, _ := ObjGet(card, "planCheck").(JObj)
+	if planCheck == nil {
+		t.Fatalf("la tarjeta paper no trae planCheck: %s", string(MarshalJS(card)))
+	}
+	if verdict := JSStrValue(ObjGet(planCheck, "verdict")); verdict != policyVerdictOK {
+		t.Fatalf("planCheck.verdict %q, want ok (%s)", verdict, string(MarshalJS(planCheck)))
+	}
+
+	// The verdict is recorded, so the gate and the confirmation publish the same
+	// decision, and the swap executes end to end.
+	confID := JSStrValue(ObjGet(card, "id"))
+	stored := mustParse(t, mustDo(t, srv, "GET", "/api/v1/confirmations/"+confID, "", user.headers()))
+	again, _ := ObjGet(stored, "policy").(JObj)
+	if again == nil || JSStrValue(ObjGet(again, "verdict")) != policyVerdictOK {
+		t.Fatalf("GET confirmation no publica el verdict: %s", string(MarshalJS(stored)))
+	}
+	mustDo(t, srv, "POST", "/api/v1/confirmations/"+confID+"/present", "", user.headers())
+	done := mustParse(t, mustDo(t, srv, "POST", "/api/v1/confirmations/"+confID+"/confirm", "", user.headers()))
+	if status := JSStrValue(ObjGet(done, "status")); status != "executed" {
+		t.Fatalf("el swap limpio no ejecutó: %s", string(MarshalJS(done)))
+	}
+}
+
+// TestPaperSwapOverTheDailyCapFailsThePlanCheck: the cap is part of the same
+// control, evaluated from the reference prices, and it says why.
+func TestPaperSwapOverTheDailyCapFailsThePlanCheck(t *testing.T) {
+	poisonDefaultTransport(t)
+	app, err := New(DefaultConfig(), ":memory:", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	srv := httptest.NewServer(app.Handler())
+	defer srv.Close()
+	user := mkUser(t, srv, "cap-paper@test.dev")
+	wallet := app.db.GetRow("SELECT id FROM wallets WHERE user_id=? AND mode='paper'", user.id)
+	if wallet == nil {
+		t.Fatal("sin wallet paper")
+	}
+	quote := insertPaperQuote(t, app, user.id, wallet.Str("id"), "20000000", "28571428")
+
+	check := app.paperSwapPlanCheck(user.id, wallet.Str("id"), quote, "")
+	if verdict := JSStrValue(ObjGet(check, "verdict")); verdict == policyVerdictOK {
+		t.Fatalf("un swap de 20 USD contra un tope de 15 no puede salir ok: %s", string(MarshalJS(check)))
+	}
+	reasons, _ := ObjGet(check, "reasons").([]any)
+	found := false
+	for _, r := range reasons {
+		if JSStrValue(r) == "daily_limit_exceeded" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("el planCheck no explica el tope: %s", string(MarshalJS(check)))
+	}
+}
+
+// TestPaperSwapOnAForeignAccountIsAViolation: the delta half of the policy is
+// only as good as the ownership of the accounts it reads. A quote pointing at
+// somebody else's wallet gets a violation, not a stamp.
+func TestPaperSwapOnAForeignAccountIsAViolation(t *testing.T) {
+	poisonDefaultTransport(t)
+	app, err := New(DefaultConfig(), ":memory:", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	srv := httptest.NewServer(app.Handler())
+	defer srv.Close()
+	owner := mkUser(t, srv, "owner-paper@test.dev")
+	intruder := mkUser(t, srv, "intruder-paper@test.dev")
+	wallet := app.db.GetRow("SELECT id FROM wallets WHERE user_id=? AND mode='paper'", owner.id)
+	quote := insertPaperQuote(t, app, owner.id, wallet.Str("id"), "10000000", "14285714")
+
+	verdict := app.paperPolicyVerdict(intruder.id, wallet.Str("id"), quote)
+	if verdict.Verdict == policyVerdictOK {
+		t.Fatalf("una cuenta ajena no puede pasar la política: %v", verdict.Reasons)
+	}
+	joined := strings.Join(verdict.Reasons, ",")
+	if !strings.Contains(joined, "transfer_to_foreign_account") {
+		t.Fatalf("razones = %v, want transfer_to_foreign_account", verdict.Reasons)
+	}
+}
+
+// proposedSwapPayload returns the whole card the chat answers, not just its id.
+func proposedSwapPayload(t *testing.T, srv *httptest.Server, user *authedUser, amount string) JObj {
+	t.Helper()
+	body := mustDo(t, srv, "POST", "/api/v1/chat/message", fmt.Sprintf(`{"message":"Invertí %s USD en el S&P 500"}`, amount), user.headers())
+	card, _ := ObjGet(mustParse(t, body), "confirmation").(JObj)
+	if card == nil {
+		t.Fatalf("sin confirmation: %s", body)
+	}
+	return card
+}
+
+// insertPaperQuote stores a quote directly, which is how these tests reach the
+// evaluator with amounts and wallets the API would refuse earlier.
+func insertPaperQuote(t *testing.T, app *App, userID, walletID, amountIn, quotedOut string) *Row {
+	t.Helper()
+	qid := ID()
+	_, _ = app.db.Exec("INSERT INTO quotes(id,user_id,wallet_id,input_mint,output_mint,amount_in_atomic,quoted_out_atomic,min_out_atomic,slippage_bps,price_impact_pct,request_id,transaction_b64,expires_at,consumed_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+		qid, userID, walletID, USDC.Mint, Registry[0].Mint, amountIn, quotedOut, quotedOut,
+		50, 0, "req-policy", nil, isoMs(NowMs()+30000), nil, NowIso())
+	return app.db.GetRow("SELECT * FROM quotes WHERE id=?", qid)
 }
 
 type transportFunc func(*http.Request) (*http.Response, error)

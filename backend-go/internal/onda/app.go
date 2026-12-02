@@ -1369,6 +1369,12 @@ func (a *App) handleChat(w http.ResponseWriter, r *http.Request) error {
 	if decision := a.planDecision(conf); decision != nil {
 		card = append(card, F("planCheck", decision), F("quoteIn", FmtAtomic(quote.Str("amount_in_atomic"), ByMint(quote.Str("input_mint")).Decimals)))
 	}
+	if a.execMode() == execModePaper {
+		if policy := a.policyJSON(quote.Str("id"), execModePaper); policy != nil {
+			card = append(card, F("policy", policy),
+				F("planCheck", a.paperSwapPlanCheck(conf.Str("user_id"), conf.Str("wallet_id"), quote, conf.Str("id"))))
+		}
+	}
 	writeJSON(w, 200, O(
 		F("reply", fmt.Sprintf("%sEstás %s %s USD de %s (%s). Confirmá en la tarjeta para simular a quote.",
 			warnText, verb, JSNumber(intent.AmountUSD), t.Human, t.Symbol)),
@@ -1751,8 +1757,13 @@ func (a *App) handleGetConfirmation(w http.ResponseWriter, r *http.Request) erro
 	if receiptPayload != nil {
 		payload = append(payload, F("receipt", receiptPayload))
 	}
-	if policy := a.policyOf(c.Str("quote_id")); policy != nil {
-		payload = append(payload, F("policy", policy.JSON()))
+	if policy := a.policyJSON(c.Str("quote_id"), c.Str("mode")); policy != nil {
+		payload = append(payload, F("policy", policy))
+	}
+	if c.Str("mode") == execModePaper {
+		if q := a.db.GetRow("SELECT * FROM quotes WHERE id=?", c.Str("quote_id")); q != nil && a.policyOf(q.Str("id")) != nil {
+			payload = append(payload, F("planCheck", a.paperSwapPlanCheck(c.Str("user_id"), c.Str("wallet_id"), q, c.Str("id"))))
+		}
 	}
 	if decision := a.planDecision(c); decision != nil {
 		inToken, outToken := ByMint(c.Str("input_mint")), ByMint(c.Str("output_mint"))
