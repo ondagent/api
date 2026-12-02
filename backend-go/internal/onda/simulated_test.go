@@ -324,6 +324,33 @@ func TestPaperQuoteExposesPricing(t *testing.T) {
 	}
 }
 
+// TestPaperDisclosureSaysReferencePrices pins the wording the user reads. Paper
+// prices are fixtures, so calling them real prices is a false statement on
+// screen — and it was one until this test.
+func TestPaperDisclosureSaysReferencePrices(t *testing.T) {
+	poisonDefaultTransport(t)
+	app, err := New(DefaultConfig(), ":memory:", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	srv := httptest.NewServer(app.Handler())
+	defer srv.Close()
+	user := mkUser(t, srv, "label@test.dev")
+
+	payload := mustParse(t, mustDo(t, srv, "GET", "/api/v1/portfolio", "", user.headers()))
+	label := strField(payload, "label")
+	if !strings.Contains(label, "precios de referencia simulados") {
+		t.Fatalf("el portafolio paper no declara precios de referencia: %q", label)
+	}
+	if strings.Contains(label, "precios reales") {
+		t.Fatalf("el portafolio paper sigue diciendo precios reales: %q", label)
+	}
+	if !strings.Contains(MCPInstructions, "precios de referencia simulados") || strings.Contains(MCPInstructions, "precios reales") {
+		t.Fatalf("las instrucciones MCP describen mal el modo paper: %q", MCPInstructions)
+	}
+}
+
 type transportFunc func(*http.Request) (*http.Response, error)
 
 func (f transportFunc) Do(r *http.Request) (*http.Response, error) { return f(r) }
