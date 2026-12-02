@@ -146,6 +146,22 @@ func (a *App) verifyWalletProof(userID, address, network, nonce, signature strin
 	return row, nil
 }
 
+// walletAlreadyBoundMessage is the answer for an address another account holds.
+// It says what to do, because the reason is not obvious from the user's side.
+const walletAlreadyBoundMessage = "Esa dirección ya está vinculada a otra cuenta de Onda. Desvinculála desde esa cuenta o usá otra wallet."
+
+// isUniqueViolation recognizes the constraint error on both dialects.
+func isUniqueViolation(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "unique constraint") ||
+		strings.Contains(msg, "duplicate key") ||
+		strings.Contains(msg, "unique index") ||
+		strings.Contains(msg, "constraint failed: unique")
+}
+
 // bindVerifiedWallet consumes the challenge and records the wallet in one
 // transaction, so a nonce cannot be used twice even under concurrent requests.
 // Only the public address and the provider are stored.
@@ -184,9 +200,17 @@ func (a *App) bindVerifiedWallet(r *http.Request, userID string, body JObj) (*Ro
 		}
 		return active, nil
 	}
+	if other := tx.GetRow("SELECT user_id FROM wallets WHERE solana_address=? AND unbound_at IS NULL AND user_id<>?", address, userID); other != nil {
+		return nil, makeErr("WALLET_ALREADY_BOUND", walletAlreadyBoundMessage, 409)
+	}
 	id := ID()
 	if _, err := tx.Exec("INSERT INTO wallets(id,user_id,provider,mode,solana_address,created_at,bound_at,unbound_at) VALUES(?,?,?,?,?,?,?,NULL)",
 		id, userID, provider, walletModeConnected, address, now, now); err != nil {
+		// The index one_owner_per_wallet_address is the last word: a concurrent
+		// bind that slipped past the check above lands here.
+		if isUniqueViolation(err) {
+			return nil, makeErr("WALLET_ALREADY_BOUND", walletAlreadyBoundMessage, 409)
+		}
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {

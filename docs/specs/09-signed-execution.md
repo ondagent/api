@@ -108,10 +108,10 @@ reconciliación de tokens contra un swap real, ni la UI.
 
 | Variable | Default | Uso |
 |---|---|---|
-| `EXECUTION_ENABLED` | `false` | Enciende el camino real. En producción queda en `false`. |
-| `EXECUTION_NETWORK` | `mainnet` | `devnet` para el ensayo. |
-| `EXECUTION_PER_PROPOSAL_CAP_USD` | `25` | Tope por orden real. |
-| `EXECUTION_DAILY_CAP_USD` | `50` | Tope diario real. |
+| `EXECUTION_ENABLED` | `false` | Enciende el camino real. Se lee del entorno; `ONDA_ENV=staging` la rechaza al arrancar y nadie más la cambia en caliente. |
+| `EXECUTION_NETWORK` | `devnet` | Fijada en config, no en el entorno: Jupiter solo cotiza mainnet, así que la compra real exige su propio cambio de código. |
+| `USER_DAILY_LIMIT_USD` | `15` | Tope provisional compartido; el tope por orden se deriva de él. Las variables `EXECUTION_*_CAP_USD` quedaron deprecadas e ignoradas. |
+| `POLICY_PREVIEW_RPC_URL` | `https://api.mainnet-beta.solana.com` | Clúster de la vista previa de política (spec 11): solo cotiza y simula. |
 | `EXECUTION_WAIT_MS` | `15000` | Ventana de espera de finalidad en `submit`. |
 
 ## Pendientes conocidos

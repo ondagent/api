@@ -102,3 +102,22 @@ Más: catálogo versionado (mismo `catalogVersion` ⇒ mismo contenido), resoluc
 | MEV/slippage | `SLIPPAGE_BPS` configurable por ambiente |
 | Salida en SOL (envuelve a WSOL en una cuenta del usuario) | hoy tocaría tres cuentas del usuario y la política la rechaza; la venta real sigue en `REAL_SELL_UNSUPPORTED`, y habilitarla exige reconocer el ATA de WSOL |
 | Degradar a "sin política" | `POLICY_UNAVAILABLE` es falla cerrada, nunca permiso |
+
+## Vista previa de la política (v0.21.0)
+
+`POST /api/v1/swaps/policy-preview` (detrás de `FEATURE_SWAPS_GENERIC`) cotiza en
+mainnet con Jupiter, corre **la misma** política sobre la transacción y devuelve el
+veredicto. No crea confirmación, no guarda quote, no firma y no envía: la respuesta
+trae `verdict`, `reasons`, `programs`, `deltas` de saldo, `minOutAtomic` y un `notice`
+que lo dice explícitamente. Es la única forma de ver la política juzgar una
+transacción viva mientras el despliegue corre en devnet, donde Jupiter no cotiza.
+
+- Requiere una wallet atada con prueba de posesión; sin ella responde `WALLET_REQUIRED`.
+- `POLICY_PREVIEW_RPC_URL` elige el clúster de mainnet; un host devnet o un esquema que
+  no sea https responde `POLICY_PREVIEW_DISABLED` 503 en vez de simular en la red
+  equivocada.
+- Sin wallet ni transacción en la respuesta: lo único que sale es la decisión.
+- Rate limit por usuario (`10/min`) porque cada llamada consume una quote de Jupiter y
+  una simulación del cluster.
+- Una violación es una respuesta válida (200 con `verdict:"violation"`), no un error:
+  el objetivo es ver por qué se rechaza.

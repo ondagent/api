@@ -270,6 +270,7 @@ func (a *App) Handler() http.Handler {
 	if a.cfg.FeatureSwapsGeneric {
 		register("GET /api/v1/catalog", a.handleCatalog)
 		register("GET /api/v1/catalog/pairs", a.handleCatalogPairs)
+		register("POST /api/v1/swaps/policy-preview", a.wrapErr(a.handlePolicyPreview))
 	}
 	if a.cfg.FeatureTransfers {
 		register("GET /api/v1/wallets/{id}/receive", a.wrapErr(a.handleReceive))

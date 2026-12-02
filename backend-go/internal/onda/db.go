@@ -255,7 +255,7 @@ func OpenDb(path string, cfg *Config) (*DB, error) {
 	}
 }
 
-const requiredObjects = "users,sessions,wallets,quotes,confirmations,orders,executions,paper_ledger,one_pending_per_user,one_execution_per_order,one_connected_wallet_per_address,audit_log,mcp_tokens,oauth_clients,oauth_grants,oauth_codes,oauth_tokens,demo_users"
+const requiredObjects = "users,sessions,wallets,quotes,confirmations,orders,executions,paper_ledger,one_pending_per_user,one_execution_per_order,one_connected_wallet_per_address,one_owner_per_wallet_address,audit_log,mcp_tokens,oauth_clients,oauth_grants,oauth_codes,oauth_tokens,demo_users"
 
 func (db *DB) initSchema() error {
 	existing := map[string]bool{}
@@ -402,6 +402,12 @@ func (db *DB) initSchema() error {
 			}
 			if _, err := db.Exec("CREATE UNIQUE INDEX IF NOT EXISTS one_active_wallet_per_address ON wallets(user_id,solana_address) WHERE solana_address IS NOT NULL AND unbound_at IS NULL"); err != nil {
 				return err
+			}
+			// One address has one owner: the daily cap is per user, so two
+			// accounts sharing a wallet would each get a fresh cap over the same
+			// funds. It lives here because it needs the unbound_at column.
+			if _, err := db.Exec("CREATE UNIQUE INDEX IF NOT EXISTS one_owner_per_wallet_address ON wallets(solana_address) WHERE solana_address IS NOT NULL AND unbound_at IS NULL"); err != nil {
+				return fmt.Errorf("una misma dirección está atada por más de una cuenta: desvinculá las duplicadas y volvé a abrir: %w", err)
 			}
 		}
 		// The unique index needs handle_normalized, so it is created after the

@@ -215,3 +215,68 @@ func TestWalletChallengesArePrunedAfterUseOrExpiry(t *testing.T) {
 		t.Fatalf("open challenge must survive, %d left", n)
 	}
 }
+
+// One active address has one owner. The daily cap is counted per user, so a
+// second account on the same wallet would get a second cap over the same funds.
+func TestWalletAddressHasOneOwner(t *testing.T) {
+	app, srv, first := e2App(t)
+	key := newWalletKey(t)
+	nonce, message := challenge(t, srv, first, key, "")
+	st, body := doJSON(t, srv, "POST", "/api/v1/wallets/connected",
+		fmt.Sprintf("{\"address\":%q,\"network\":\"devnet\",\"nonce\":%q,\"signature\":%q}", key.address, nonce, key.sign(message)),
+		first.headers())
+	if st != 200 {
+		t.Fatalf("primer bind: %d %s", st, body)
+	}
+
+	second := mkUser(t, srv, "second-owner@test.dev")
+	nonce2, message2 := challenge(t, srv, second, key, "")
+	st, body = doJSON(t, srv, "POST", "/api/v1/wallets/connected",
+		fmt.Sprintf("{\"address\":%q,\"network\":\"devnet\",\"nonce\":%q,\"signature\":%q}", key.address, nonce2, key.sign(message2)),
+		second.headers())
+	if st != 409 || errCode(body) != "WALLET_ALREADY_BOUND" {
+		t.Fatalf("segunda cuenta sobre la misma dirección: %d %s", st, body)
+	}
+	if !strings.Contains(body, "otra cuenta de Onda") {
+		t.Fatalf("el error tiene que decir qué hacer: %s", body)
+	}
+	if n := app.db.GetRow("SELECT COUNT(*) AS n FROM wallets WHERE solana_address=? AND unbound_at IS NULL", key.address).Int("n"); n != 1 {
+		t.Fatalf("%d filas activas para una dirección", n)
+	}
+
+	// Unbinding frees the address for another account.
+	firstWallet := app.db.GetRow("SELECT * FROM wallets WHERE user_id=? AND solana_address=?", first.id, key.address)
+	st, body = doJSON(t, srv, "DELETE", "/api/v1/wallets/"+firstWallet.Str("id"), "", first.headers())
+	if st != 200 {
+		t.Fatalf("unbind: %d %s", st, body)
+	}
+	nonce3, message3 := challenge(t, srv, second, key, "")
+	st, body = doJSON(t, srv, "POST", "/api/v1/wallets/connected",
+		fmt.Sprintf("{\"address\":%q,\"network\":\"devnet\",\"nonce\":%q,\"signature\":%q}", key.address, nonce3, key.sign(message3)),
+		second.headers())
+	if st != 200 {
+		t.Fatalf("la dirección liberada tiene que poder atarse: %d %s", st, body)
+	}
+}
+
+// The same rule on the declarative bind, which is what runs with the proof of
+// possession switched off.
+func TestDeclarativeBindAlsoRefusesASecondOwner(t *testing.T) {
+	app, srv, err := ServeTest(t, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+	t.Cleanup(srv.Close)
+	key := newWalletKey(t)
+	first := mkUser(t, srv, "decl-first@test.dev")
+	payload := fmt.Sprintf("{\"address\":%q,\"network\":\"devnet\"}", key.address)
+	if st, body := doJSON(t, srv, "POST", "/api/v1/wallets/connected", payload, first.headers()); st != 200 {
+		t.Fatalf("primer bind declarativo: %d %s", st, body)
+	}
+	second := mkUser(t, srv, "decl-second@test.dev")
+	st, body := doJSON(t, srv, "POST", "/api/v1/wallets/connected", payload, second.headers())
+	if st != 409 || errCode(body) != "WALLET_ALREADY_BOUND" {
+		t.Fatalf("segunda cuenta declarativa: %d %s", st, body)
+	}
+}
