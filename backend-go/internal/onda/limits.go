@@ -148,6 +148,56 @@ func (a *App) settleLimit(refID, state string) {
 	a.db.Run("UPDATE daily_limit_usage SET state=? WHERE ref_id=? AND state=?", state, refID, limitStateReserved)
 }
 
+// quoteLimitUSD is the USD a swap spends, which is what the shared counter
+// books: the USDC leg of the quote, whichever side it is on. A quote that moves
+// no USDC has no USD price to count and books nothing.
+func quoteLimitUSD(q *Row) float64 {
+	if q == nil {
+		return 0
+	}
+	if USDC.Mint == q.Str("input_mint") {
+		return atomicToFloat(q.Str("amount_in_atomic"), USDC.Decimals)
+	}
+	if USDC.Mint == q.Str("output_mint") {
+		return atomicToFloat(q.Str("quoted_out_atomic"), USDC.Decimals)
+	}
+	return 0
+}
+
+// reconcileSwapReservations keeps the counter honest for swaps: a reservation
+// is consumed when its confirmation executed and released when the confirmation
+// ended any other way. It is idempotent, so the sweeper can run it every few
+// seconds and a rejection can run it on the spot: whichever arrives first, the
+// quota is freed exactly once. Without it a swap that expired or crashed
+// between two writes would hold the user's whole day hostage.
+func (a *App) reconcileSwapReservations(userID string) {
+	scope := ""
+	if userID != "" {
+		scope = " AND user_id=?"
+	}
+	a.db.Run("UPDATE daily_limit_usage SET state=? WHERE kind=? AND state=? AND ref_id IN (SELECT id FROM confirmations WHERE status='executed')"+scope,
+		append([]any{limitStateConsumed, limitKindSwap, limitStateReserved}, userIDArg(userID)...)...)
+	a.db.Run("UPDATE daily_limit_usage SET state=? WHERE kind=? AND state=? AND ref_id IN (SELECT id FROM confirmations WHERE status IN ('rejected','expired','superseded','failed'))"+scope,
+		append([]any{limitStateReleased, limitKindSwap, limitStateReserved}, userIDArg(userID)...)...)
+}
+
+func userIDArg(userID string) []any {
+	if userID == "" {
+		return nil
+	}
+	return []any{userID}
+}
+
+// releaseSwapBooking undoes a reservation whose confirmation never came to
+// exist, so a failed insert cannot leave the day's counter holding a swap that
+// nobody can see or reject.
+func (a *App) releaseSwapBooking(confirmationID string, booked float64) {
+	if booked <= 0 {
+		return
+	}
+	a.settleLimit(confirmationID, limitStateReleased)
+}
+
 // limitExceeded builds the typed cap error. Its message carries the exact
 // notice, and details repeat the numbers the UI needs to explain the rejection
 // without a second request.

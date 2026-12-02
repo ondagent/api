@@ -33,6 +33,7 @@ Texto exacto, en la constante `LIMIT_NOTICE` de `config.go`, en la respuesta de 
 - **Ventana:** día calendario **UTC** (00:00:00–23:59:59.999Z). El reset es determinista, no depende del reloj del cliente ni de DST. `/me/limits` devuelve `window.resetsAt` para que la UI muestre la hora de reposición.
 - **Agregación por usuario, nunca por wallet:** un usuario con dos wallets vinculadas sigue teniendo un contador. El test falla si el consumo se aísla por `wallet_id`.
 - **Reserva y consumo:** el cupo se *reserva* cuando la operación pasa el gate (transferencia creada, swap cotizado, propuesta de copy emitida) y pasa a *consumido* cuando queda `executed`. Se **libera** si la operación se rechaza, vence o falla antes de enviar. Nunca se libera después de enviar una transacción (estado incierto ≠ fallo).
+- **Quién reserva, exactamente:** un swap reserva al crear su confirmation, con el `id` de la confirmation como referencia —igual que una transferencia—, por el monto en USD de la pata USDC de su quote; una propuesta de copy llega con la reserva ya hecha por la propuesta y no vuelve a reservar, y un aporte de plan no reserva. `reconcileSwapReservations` consume las reservas de swaps cuya confirmation terminó `executed` y libera las de las que terminaron `rejected`, `expired`, `superseded` o `failed`; es idempotente y corre en el sweeper, al rechazar y al crear una confirmation nueva, así que un cupo nunca queda tomado por un swap que ya no existe aunque el proceso muera entre las dos escrituras.
 
 ```mermaid
 stateDiagram-v2
