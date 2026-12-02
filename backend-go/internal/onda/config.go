@@ -62,6 +62,9 @@ type Config struct {
 	// PolicyPreviewRPCURL is the mainnet cluster the policy preview reads.
 	// It is separate from RPCURL because a devnet deployment still previews
 	// against mainnet, where Jupiter quotes.
+	// OpsToken unlocks the operator probes (GET /api/v1/ops/*). Empty means the
+	// routes do not exist.
+	OpsToken            string
 	PolicyPreviewRPCURL string
 	ExecutionEnabled    bool
 	ExecutionMode       string
@@ -210,6 +213,7 @@ func DefaultConfig() *Config {
 		MCPOAuthAccessTTLSec:  int64(numEnv("MCP_OAUTH_ACCESS_TTL_SEC", 3600)),
 		PublicBaseURL:         strings.TrimSuffix(envOr("PUBLIC_BASE_URL", "http://localhost:5173"), "/"),
 		PolicyPreviewRPCURL:   envOr("POLICY_PREVIEW_RPC_URL", "https://api.mainnet-beta.solana.com"),
+		OpsToken:              os.Getenv("ONDA_OPS_TOKEN"),
 		DevnetFaucetURL:       envOr("DEVNET_FAUCET_URL", ""),
 		MCPContractVersion:    "1.0.0",
 		SQLiteBusyTimeoutMs:   int64(numEnv("SQLITE_BUSY_TIMEOUT_MS", 5000)),
