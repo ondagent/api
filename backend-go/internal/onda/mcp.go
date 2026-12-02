@@ -510,7 +510,7 @@ func (a *App) mcpRateLimit(auth *TokenAuth, tool string) error {
 	return nil
 }
 
-var MCPInstructions = "Onda opera solo SPYx, AAPLx y NVDAx desde USDC. Toda operación requiere firma del usuario en la web de Onda (slide-to-sign); un sí en este chat no firma nada. Hoy mode es \"paper\": precios reales de Jupiter, acreditación simulada, sin transacciones on-chain. Usá onda_list_assets para resolver el activo, onda_get_portfolio para saldos y onda_quote_swap + onda_propose_trade para preparar una compra que el usuario firma en Onda."
+var MCPInstructions = "Onda opera solo SPYx, AAPLx y NVDAx desde USDC. Toda operación requiere firma del usuario en la web de Onda (slide-to-sign); un sí en este chat no firma nada. Hoy mode es \"paper\": precios de referencia simulados (no datos de mercado), acreditación simulada, sin transacciones on-chain. Usá onda_list_assets para resolver el activo, onda_get_portfolio para saldos y onda_quote_swap + onda_propose_trade para preparar una compra que el usuario firma en Onda."
 
 func toolsListJSON(tools []mcpTool) JObj {
 	arr := []any{}

@@ -843,7 +843,7 @@ func (a *App) portfolioPayload(walletID any, bal PaperBalances, positions []any,
 		F("positions", positions),
 		F("prices", pricesObj),
 		F("real", real),
-		F("label", "Modo demo paper — precios reales, ejecución simulada"),
+		F("label", "Modo demo paper — precios de referencia simulados, ejecución simulada"),
 	)
 	if a.SimulatedUpstream() {
 		body = append(body, F("priceSource", "fixtures"), F("priceSourceReference", simulatedPriceSource))
