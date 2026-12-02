@@ -84,7 +84,7 @@ Un `confirmationId` ausente significa que la propuesta no está en condiciones d
 
 `profiles(user_id PK, handle_normalized UNIQUE, display_name, visibility TEXT DEFAULT 'private', hide_amounts INT DEFAULT 1, updated_at)` · `friend_edges(id, user_a, user_b, state, created_at)` con `CHECK(user_a < user_b)` · `follows(follower_id, leader_id, created_at)` · `copy_subscriptions(id, follower_id, leader_id, cap_usd DOUBLE PRECISION, state, created_at)` · `copy_proposals(id, subscription_id, leader_confirmation_id, follower_confirmation_id, reserved_usd DOUBLE PRECISION, state, created_at)`.
 
-Aditiva: solo `CREATE TABLE`/`CREATE INDEX`.
+Aditiva: solo `CREATE TABLE`/`CREATE INDEX`. `hide_amounts` es `INTEGER` 0/1 en SQLite y `BOOLEAN` en PostgreSQL: se lee con `Row.Bool`, nunca con `Int(...) == 1`, porque la segunda forma devuelve `false` en PostgreSQL y esa rama muestra montos que el dueño pidió ocultar.
 
 ## Pruebas
 

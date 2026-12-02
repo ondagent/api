@@ -63,9 +63,12 @@ var additiveShadowSteps = map[string]bool{
 	"chat: second buy AAPLx 5":             true,
 	"chat: third buy NVDAx 5 (supersedes)": true,
 	"confirmation: get":                    true,
-	"mcp: tools/call onda_list_assets":     true,
-	"mcp: tools/call onda_get_asset_info":  true,
-	"mcp: tools/call onda_quote_swap":      true,
+	// v0.23.0 publishes `simulated` on every paper swap surface, the confirm
+	// included: the baseline stays as recorded and the new field is additive.
+	"confirmation: confirm (paper execute)": true,
+	"mcp: tools/call onda_list_assets":      true,
+	"mcp: tools/call onda_get_asset_info":   true,
+	"mcp: tools/call onda_quote_swap":       true,
 }
 
 // shadowContains reports whether every field recorded in want is present and

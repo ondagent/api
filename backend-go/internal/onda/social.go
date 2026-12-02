@@ -178,7 +178,7 @@ func (a *App) handleGetProfile(w http.ResponseWriter, r *http.Request) error {
 		F("displayName", profile.Str("display_name")),
 		F("visibility", profile.Str("visibility")),
 		F("relationship", relationship),
-		F("hideAmounts", profile.Int("hide_amounts") == 1),
+		F("hideAmounts", profile.Bool("hide_amounts")),
 		F("friendsCount", a.friendCount(targetID)),
 		F("followersCount", a.followerCount(targetID)),
 	))
@@ -219,7 +219,7 @@ func (a *App) handleGetOwnVisibility(w http.ResponseWriter, r *http.Request) err
 	visibility, hide := visibilityPrivate, true
 	if profile := a.profileRow(ctx.userID); profile != nil {
 		visibility = profile.Str("visibility")
-		hide = profile.Int("hide_amounts") == 1
+		hide = profile.Bool("hide_amounts")
 	}
 	writeJSON(w, 200, O(F("handle", handle), F("portfolio", visibility), F("hideAmounts", hide)))
 	return nil
@@ -330,7 +330,7 @@ func (a *App) handleGetPortfolio(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 	}
-	hide := profile.Int("hide_amounts") == 1 && relationship != relationshipSelf
+	hide := profile.Bool("hide_amounts") && relationship != relationshipSelf
 	total := atomicToFloat(usdcAtomic, 6)
 	entry := []any{}
 	type position struct {
