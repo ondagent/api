@@ -419,6 +419,11 @@ func (u *Upstream) RPC(cfg *Config, method string, params []any, retries int) (a
 			if err == nil {
 				return res, nil
 			}
+			if isSimulatedRefusal(err) {
+				// Paper mode, by its own definition, has no chain to call: no
+				// backoff and no fallback URL can change that.
+				return nil, simulatedNoChainError("RPC " + method)
+			}
 			lastErr = err
 			if retryable {
 				time.Sleep(time.Duration(700*(i+1)) * time.Millisecond)

@@ -298,6 +298,9 @@ func (a *App) handleWalletBalances(w http.ResponseWriter, r *http.Request) error
 	if err := a.rateLimit("wallet-balances:"+ctx.userID, 20, 60000); err != nil {
 		return err
 	}
+	if a.SimulatedUpstream() {
+		return simulatedNoChainError("No puedo leer los saldos on-chain de esta wallet")
+	}
 	snapshot, err := a.ConnectedWalletBalances(BalanceQueryData{Address: address, Network: a.chain().network()})
 	if err != nil {
 		return err

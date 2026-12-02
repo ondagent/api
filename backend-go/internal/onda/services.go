@@ -10,6 +10,19 @@ import (
 // services.go ports services.ts: paper ledger math, quote creation, the
 // confirmation state machine, execution (paper-only, fail-closed), portfolio.
 
+// pricingJSON is the pricing disclosure of a paper quote: the fixture price of
+// each side of the pair and where it comes from. Real quotes carry Jupiter's own
+// impact and route data, so the field is absent there instead of invented.
+func pricingJSON(quote *Row, a *App) any {
+	if a.execMode() != execModePaper {
+		return nil
+	}
+	if p, ok := simulatedPricing(quote.Str("input_mint"), quote.Str("output_mint")); ok {
+		return p
+	}
+	return nil
+}
+
 func makeErr(code, msg string, status int) *ApiError {
 	return &ApiError{Code: code, Msg: msg, Status: status}
 }
@@ -794,14 +807,15 @@ func (a *App) PortfolioFor(userID string) (JObj, error) {
 			pricesObj = append(pricesObj, F(m, price))
 		}
 	}
-	// real on-chain balances of the agent wallet (live RPC, fail-soft)
-	var real JObj
-	solLamports, err := a.up.GetSolBalance(a.cfg, a.cfg.AgentWallet)
-	if err != nil {
-		real = O(F("walletAddress", a.cfg.AgentWallet), F("error", errMsg(err)), F("mode", "real"))
-	} else {
-		tokens, terr := a.up.GetTokenBalances(a.cfg, a.cfg.AgentWallet)
-		if terr != nil {
+	// real on-chain balances of the agent wallet (live RPC, fail-soft). In paper
+	// mode there is no RPC to call, so the block says so instead of carrying an
+	// error nobody can act on — and the route stays fast instead of sitting
+	// through retries and backoff it can never win.
+	real := O(F("walletAddress", a.cfg.AgentWallet), F("mode", "real"), F("available", false), F("reason", "simulated"))
+	if !a.SimulatedUpstream() {
+		if solLamports, err := a.up.GetSolBalance(a.cfg, a.cfg.AgentWallet); err != nil {
+			real = O(F("walletAddress", a.cfg.AgentWallet), F("error", errMsg(err)), F("mode", "real"))
+		} else if tokens, terr := a.up.GetTokenBalances(a.cfg, a.cfg.AgentWallet); terr != nil {
 			real = O(F("walletAddress", a.cfg.AgentWallet), F("error", errMsg(terr)), F("mode", "real"))
 		} else {
 			toks := []any{}
@@ -815,7 +829,13 @@ func (a *App) PortfolioFor(userID string) (JObj, error) {
 			real = O(F("walletAddress", a.cfg.AgentWallet), F("sol", solLamports/1e9), F("tokens", toks), F("mode", "real"))
 		}
 	}
-	return O(
+	return a.portfolioPayload(walletID, bal, positions, pricesObj, mints, prices, real), nil
+}
+
+// portfolioPayload is the response body shared by the online and the simulated
+// paths, so the paper portfolio cannot drift from the live one.
+func (a *App) portfolioPayload(walletID any, bal PaperBalances, positions []any, pricesObj JObj, mints []string, prices map[string]float64, real JObj) JObj {
+	body := O(
 		F("mode", "paper"),
 		F("paperWalletId", walletID),
 		F("paperUsdc", atomicToFloat(bal.USDCAtomic, 6)),
@@ -824,7 +844,11 @@ func (a *App) PortfolioFor(userID string) (JObj, error) {
 		F("prices", pricesObj),
 		F("real", real),
 		F("label", "Modo demo paper — precios reales, ejecución simulada"),
-	), nil
+	)
+	if a.SimulatedUpstream() {
+		body = append(body, F("priceSource", "fixtures"), F("priceSourceReference", simulatedPriceSource))
+	}
+	return body
 }
 
 // SortedPriceKeys keeps prices object key emission deterministic: JS builds
