@@ -588,17 +588,36 @@ func (a *App) ExecuteConfirmation(confirmationID string) (*Row, error) {
 	if q != nil {
 		txB64, hasTx = q.StrOK("transaction_b64")
 	}
-	if !hasTx {
+	// In paper mode the quote is the local fixture and carries no transaction:
+	// there is nothing to simulate and nothing to send, so the credit comes
+	// straight from the amount the fixture quoted. An injected upstream (tests,
+	// the HTTP contract replay) still returns a transaction, and that path keeps
+	// simulating it exactly as before.
+	// The amount-only credit belongs to the local fixture transport and nowhere
+	// else: with a real or injected upstream, a quote without a transaction is
+	// still a quote nobody simulated, and it must not credit anything.
+	simulatedCredit := !hasTx && a.SimulatedUpstream()
+	if !hasTx && !simulatedCredit {
 		return fail("NO_TRANSACTION", "La quote no trajo transacción de Jupiter para simular", nil, nil)
 	}
-	agentSim, err := a.up.Simulate(a.cfg, txB64)
-	if err != nil {
-		return fail("SIMULATION_RPC_ERROR", "La simulación RPC falló: "+errMsg(err), nil, "agent-wallet")
+	agentSim := &SimResult{}
+	creditedSim := &SimResult{}
+	simMode := "fixtures"
+	if simulatedCredit {
+		if strings.TrimSpace(c.Str("quoted_out_atomic")) == "" {
+			return fail("NO_TRANSACTION", "La quote no trae monto a acreditar", nil, nil)
+		}
+		AppendAudit(a.db, &cid, &uid, "simulated_local", O(
+			F("mode", simMode), F("quotedOutAtomic", c.Str("quoted_out_atomic"))))
+	} else {
+		sentSim, err := a.up.Simulate(a.cfg, txB64)
+		if err != nil {
+			return fail("SIMULATION_RPC_ERROR", "La simulación RPC falló: "+errMsg(err), nil, "agent-wallet")
+		}
+		AppendAudit(a.db, &cid, &uid, "simulation_agent_wallet", simAuditPayload(sentSim, "agent-wallet"))
+		agentSim, creditedSim, simMode = sentSim, sentSim, "agent-wallet"
 	}
-	AppendAudit(a.db, &cid, &uid, "simulation_agent_wallet", simAuditPayload(agentSim, "agent-wallet"))
-	creditedSim := agentSim
-	simMode := "agent-wallet"
-	if agentSim.Err != nil {
+	if !simulatedCredit && agentSim.Err != nil {
 		proofOrder, err := a.up.JupiterOrder(c.Str("input_mint"), c.Str("output_mint"), c.Str("amount_in_atomic"), a.cfg.SimulationProofTaker, a.cfg.SlippageBps)
 		if err != nil {
 			return fail("SIMULATION_FAILED", "Sustitución paper falló: "+errMsg(err), simJSONOf(agentSim), "paper-substituted")
@@ -656,6 +675,12 @@ func (a *App) ExecuteConfirmation(confirmationID string) (*Row, error) {
 	simJSON := string(MarshalJS(O(
 		F("err", creditedSim.Err), F("logsTail", tailStrings(creditedSim.Logs, 6)), F("agentWalletErr", agentSim.Err),
 	)))
+	if simulatedCredit {
+		simJSON = string(MarshalJS(O(
+			F("simulated", true), F("priceSource", simulatedPriceSource),
+			F("quotedOutAtomic", c.Str("quoted_out_atomic")),
+		)))
+	}
 	if _, err := tx.Exec("INSERT INTO executions(id,order_id,mode,tx_signature,slot,fee_lamports,actual_out_atomic,error_detail,simulation_json,simulation_mode,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
 		ID(), orderRowID, "paper", nil, slotVal(creditedSim), nil, c.Str("quoted_out_atomic"), nil, simJSON, simMode, ts); err != nil {
 		return nil, err

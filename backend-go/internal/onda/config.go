@@ -51,6 +51,10 @@ type Config struct {
 	Backend       string
 	DatabaseURL   string
 	PGAutoMigrate bool
+	// BootCheckStrict makes the registry boot check refuse to serve when Jupiter
+	// cannot answer at all, which is what it always did before BER-40. Default
+	// false: an unreachable provider must not stop a revision from starting.
+	BootCheckStrict bool
 	// AppRole is the PostgreSQL role the application serves as, the one
 	// migration 0012_grants gives its privileges to. The migrations run as the
 	// table owner, so without this the runtime role ends up with nothing.
@@ -184,6 +188,7 @@ func DefaultConfig() *Config {
 		Backend:              backend,
 		DatabaseURL:          envOr("DATABASE_URL", ""),
 		PGAutoMigrate:        os.Getenv("ONDA_DB_AUTO_MIGRATE") == "true",
+		BootCheckStrict:      os.Getenv("ONDA_BOOT_CHECK") == "strict",
 		AppRole:              envOr("ONDA_APP_ROLE", "onda_app"),
 		PGMaxOpenConns:       int(numEnv("ONDA_PG_MAX_OPEN_CONNS", 10)),
 		PGMaxIdleConns:       int(numEnv("ONDA_PG_MAX_IDLE_CONNS", 10)),

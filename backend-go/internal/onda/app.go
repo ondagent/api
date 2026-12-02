@@ -87,6 +87,15 @@ func New(cfg *Config, dbPath string, up *Upstream) (*App, error) {
 	if up == nil {
 		up = &Upstream{}
 	}
+	// Paper mode answers its own quotes, orders and prices from the fixtures in
+	// simulated.go, so a paper swap cannot be stopped by a third party being
+	// down or rate-limited. An injected transport wins: tests and the HTTP
+	// replay bring their own, and the live path keeps Jupiter.
+	if !cfg.ExecutionEnabled && up.HTTP == nil {
+		simulated := *up
+		simulated.HTTP = simulatedTransport{}
+		up = &simulated
+	}
 	a := &App{
 		cfg:         cfg,
 		db:          db,
@@ -194,16 +203,47 @@ func every(ms int, fn func()) func() {
 
 // BootCheck is the fail-closed Jupiter registry verification Node runs in
 // index.ts after buildApp. Kept separate so tests stay offline.
+// SimulatedUpstream reports whether quotes and prices come from the local
+// fixtures instead of Jupiter, which is the case whenever execution is off and
+// no transport was injected.
+func (a *App) SimulatedUpstream() bool {
+	_, ok := a.up.HTTP.(simulatedTransport)
+	return ok
+}
+
 func (a *App) BootCheck() error {
+	// Nothing to verify against in paper mode: the mints are pinned in code and
+	// the registry check exists to catch a live mint drifting from Jupiter. It
+	// is skipped here out loud rather than answered by a fixture that would only
+	// confirm itself.
+	if a.SimulatedUpstream() {
+		return nil
+	}
 	tokens := []TokenInfo{USDC}
 	for _, s := range []string{"SPYx", "AAPLx", "NVDAx"} {
 		tokens = append(tokens, *BySymbol(s))
 	}
+	var unreachable error
 	for _, t := range tokens {
-		v := a.up.VerifyRegistryToken(t.Mint)
+		v, err := a.up.VerifyRegistryTokenErr(t.Mint)
+		if err != nil {
+			// Jupiter did not answer (429, timeout, DNS): that says nothing about
+			// the mint, and a provider outage must not keep a revision from
+			// starting. Strict mode keeps the old behaviour for whoever wants it.
+			unreachable = err
+			continue
+		}
 		if !v.Verified {
+			// Jupiter answered and does not know this mint: that is a real
+			// integrity signal and fails closed, in every mode.
 			return fmt.Errorf("Registry boot check FAILED (fail closed): %s %s no verificado en Jupiter", t.Symbol, t.Mint)
 		}
+	}
+	if unreachable != nil {
+		if a.cfg.BootCheckStrict {
+			return fmt.Errorf("Registry boot check: Jupiter inalcanzable con ONDA_BOOT_CHECK=strict: %w", unreachable)
+		}
+		fmt.Printf("[boot] aviso: no pude verificar el registry contra Jupiter (%v); el servicio arranca igual\n", unreachable)
 	}
 	return nil
 }
