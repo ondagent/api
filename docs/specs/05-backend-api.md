@@ -28,11 +28,11 @@ Todos bajo `/api/v1`, JSON, errores con `{ error: { code, message } }` y código
 | `POST /confirmations/:id/present` | Ack de presentación: el frontend avisa que la tarjeta se renderizó; fija `presentedAt` y arranca el vencimiento único ([04-confirmation-gate.md](04-confirmation-gate.md)) | `{ id, status: "pending_confirmation", expiresAt }` |
 | `POST /confirmations/:id/confirm` | Marca `confirmed` y dispara la ejecución interna. Idempotente. Exige ownership | `{ id, status, execution?: { txSignature, explorerUrl } }` · `409` si expiró o fue superseded |
 | `POST /confirmations/:id/reject` | Marca `rejected`. Idempotente. Exige ownership | `{ id, status: "rejected" }` |
-| `GET /confirmations/:id` | Estado actual (polling del frontend tras confirmar). Exige ownership | `{ id, status, summary, mode, txSignature? }` |
+| `GET /confirmations/:id` | Estado actual (polling del frontend tras confirmar). Exige ownership | `{ id, status, summary, mode, simulated, txSignature? }` |
 | `GET /portfolio` | Balances reales on-chain + posiciones paper del ledger, separados por `mode` | `{ walletAddress, usdc, positions: [{ symbol, amount, usdValue, mode }] }` |
 | `GET /transactions` | Historial: confirmations ejecutadas/fallidas (reales con signature; paper sin link a explorer) | `{ items: [{ id, type, symbol, amountUsd, status, mode, txSignature, createdAt }] }` |
 
-No existe `POST /swaps` ni ruta de ejecución directa: es deliberado ([04-confirmation-gate.md](04-confirmation-gate.md)).
+No existe `POST /swaps` ni ruta de ejecución directa: es deliberado ([04-confirmation-gate.md](04-confirmation-gate.md)). Toda respuesta que describe una operación paper —quote, tarjeta del chat, confirmation y su confirm— lleva `simulated: true` con `mode:"paper"`, porque no hay cadena detrás ([02-swaps-xstocks.md](02-swaps-xstocks.md)).
 
 ### Ownership, IDs y sesión (requisitos, no sketch)
 

@@ -227,3 +227,83 @@ func TestSocialRoutesAreGated(t *testing.T) {
 		}
 	}
 }
+
+// TestFriendsAndRequestsAreListable walks the two lists a client needs to draw
+// the social panel: the requests waiting on me and the friends I already have.
+// The requester sees their own outgoing request in neither list.
+func TestFriendsAndRequestsAreListable(t *testing.T) {
+	_, srv, actors := socialApp(t)
+	owner, friend := actors[0], actors[1]
+
+	if st, body := doJSON(t, srv, "GET", "/api/v1/friends", "", owner.user.headers()); st != 200 {
+		t.Fatalf("friends vacío: %d %s", st, body)
+	}
+	request := mustParse(t, mustDo(t, srv, "POST", "/api/v1/friends/requests", fmt.Sprintf(`{"handle":%q}`, friend.handle), owner.user.headers()))
+
+	if st, body := doJSON(t, srv, "GET", "/api/v1/friends/requests", "", owner.user.headers()); st != 200 || numField(mustParse(t, body), "total") != 0 {
+		t.Fatalf("una solicitud enviada no es una solicitud recibida: %d %s", st, body)
+	}
+	received := mustParse(t, mustDo(t, srv, "GET", "/api/v1/friends/requests", "", friend.user.headers()))
+	items, _ := ObjGet(received, "items").([]any)
+	if len(items) != 1 {
+		t.Fatalf("solicitudes recibidas: %s", string(MarshalJS(received)))
+	}
+	item, _ := items[0].(JObj)
+	if strField(item, "id") != strField(request, "id") || strField(item, "handle") != owner.handle {
+		t.Fatalf("solicitud %s, want id %s de %s", string(MarshalJS(item)), strField(request, "id"), owner.handle)
+	}
+	if text := string(MarshalJS(received)); containsAddress(text) {
+		t.Fatalf("la lista no puede incluir una dirección: %s", text)
+	}
+
+	mustDo(t, srv, "POST", "/api/v1/friends/requests/"+strField(request, "id")+"/accept", "", friend.user.headers())
+	for _, viewer := range []*socialActor{owner, friend} {
+		payload := mustParse(t, mustDo(t, srv, "GET", "/api/v1/friends", "", viewer.user.headers()))
+		list, _ := ObjGet(payload, "items").([]any)
+		if len(list) != 1 {
+			t.Fatalf("amigos de %s: %s", viewer.handle, string(MarshalJS(payload)))
+		}
+		friend2, _ := list[0].(JObj)
+		if strField(friend2, "handle") == viewer.handle {
+			t.Fatalf("%s aparece como su propio amigo", viewer.handle)
+		}
+		if strField(friend2, "displayName") == "" || strField(friend2, "userId") == "" {
+			t.Fatalf("amigo incompleto: %s", string(MarshalJS(friend2)))
+		}
+	}
+	if st, body := doJSON(t, srv, "GET", "/api/v1/friends/requests", "", friend.user.headers()); st != 200 || numField(mustParse(t, body), "total") != 0 {
+		t.Fatalf("la solicitud aceptada sigue pendiente: %d %s", st, body)
+	}
+
+	// A block dissolves the edge, so neither list keeps it.
+	if st, body := doJSON(t, srv, "POST", "/api/v1/blocks/"+friend.id, "", owner.user.headers()); st != 200 {
+		t.Fatalf("block: %d %s", st, body)
+	}
+	if st, body := doJSON(t, srv, "GET", "/api/v1/friends", "", owner.user.headers()); st != 200 || numField(mustParse(t, body), "total") != 0 {
+		t.Fatalf("el bloqueado sigue en la lista: %d %s", st, body)
+	}
+}
+
+// TestOwnVisibilityReadsBackItsDefault: the control has to render before the
+// user touches it, so the GET answers the effective state instead of 404.
+func TestOwnVisibilityReadsBackItsDefault(t *testing.T) {
+	_, srv, actors := socialApp(t)
+	owner := actors[0]
+	initial := mustParse(t, mustDo(t, srv, "GET", "/api/v1/me/visibility", "", owner.user.headers()))
+	if strField(initial, "portfolio") != visibilityPrivate || strField(initial, "handle") != owner.handle {
+		t.Fatalf("visibilidad inicial: %s", string(MarshalJS(initial)))
+	}
+	if hide, _ := ObjGet(initial, "hideAmounts").(bool); !hide {
+		t.Fatalf("hideAmounts tiene que arrancar en true: %s", string(MarshalJS(initial)))
+	}
+	if st, body := doJSON(t, srv, "PATCH", "/api/v1/me/visibility", `{"portfolio":"friends","hideAmounts":false}`, owner.user.headers()); st != 200 {
+		t.Fatalf("visibility: %d %s", st, body)
+	}
+	after := mustParse(t, mustDo(t, srv, "GET", "/api/v1/me/visibility", "", owner.user.headers()))
+	if strField(after, "portfolio") != visibilityFriends {
+		t.Fatalf("visibilidad tras el PATCH: %s", string(MarshalJS(after)))
+	}
+	if hide, _ := ObjGet(after, "hideAmounts").(bool); hide {
+		t.Fatalf("hideAmounts no siguió al PATCH: %s", string(MarshalJS(after)))
+	}
+}

@@ -63,6 +63,12 @@ Reglas del registry: es una allowlist cerrada en config versionada en el repo (n
 4. Si entre la confirmación y la ejecución la quote venció o el output cae por debajo del minimum-out, **no se ejecuta**: la confirmation pasa a `expired` y cualquier nuevo intento exige una quote nueva y una confirmation nueva ([04-confirmation-gate.md](04-confirmation-gate.md)).
 5. Montos en unidades atómicas siempre enteros (USDC ×10⁶, xStocks ×10⁸); la conversión vive en una sola función del backend, testeada.
 
+### Paper es simulado, y lo dice
+
+Una operación paper **no toca la cadena**: la confirmation se ejecuta contra la simulación de la quote y se acredita en el ledger paper, sin firma, sin transacción y sin depender de un RPC de mainnet. Como no hay swap real detrás, la respuesta lo declara en vez de dejarlo implícito: `POST /api/v1/quotes`, la tarjeta de `POST /api/v1/chat/message`, `GET /api/v1/confirmations/{id}` y la respuesta de `confirm` en modo paper publican `simulated: true` junto a `mode:"paper"` (y `execution.simulationMode` cuando ya ejecutó). Con `mode:"real"` el campo es `false` y el flujo exige firma.
+
+Esto fija una decisión de producto: **el swap paper se queda simulado con fixtures**. No hay RPC mainnet con clave en este camino y no lo va a haber por debajo de la mesa; sin un RPC mainnet el swap real no cotiza desde el clúster devnet, y fingir lo contrario sería mostrar un precio que no se puede ejecutar. Habilitar el swap real es un cambio de configuración explícito (`EXECUTION_ENABLED` + RPC de ejecución), no un efecto colateral de este flag.
+
 ### Elegibilidad xStocks (punto de enforcement)
 
 El backend **se niega a cotizar** un activo no elegible: el enforcement es en tiempo de quote, no en el confirm. Si la elegibilidad verificada ([06-roadmap-risks.md](06-roadmap-risks.md)) marca un activo o una jurisdicción como no elegible, `quote_swap` devuelve el error tipado de compliance y el agente lo explica con el flujo de [03-agent-flows.md](03-agent-flows.md); nunca llega a existir una confirmation para ese activo. Mientras la elegibilidad de Argentina siga UNVERIFIED, la demo opera interna y este enforcement se aplica en cuanto exista una determinación registrada.

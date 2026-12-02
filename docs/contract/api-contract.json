@@ -1,5 +1,5 @@
 {
-  "apiVersion": "0.22.0",
+  "apiVersion": "0.23.0",
   "mcpContractVersion": "1.0.0",
   "routes": [
     {
@@ -252,6 +252,24 @@
       "stage": "E5"
     },
     {
+      "method": "GET",
+      "path": "/api/v1/friends",
+      "auth": "session",
+      "flag": "FEATURE_SOCIAL",
+      "stability": "unstable",
+      "implemented": false,
+      "stage": "E5"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/friends/requests",
+      "auth": "session",
+      "flag": "FEATURE_SOCIAL",
+      "stability": "unstable",
+      "implemented": false,
+      "stage": "E5"
+    },
+    {
       "method": "POST",
       "path": "/api/v1/friends/requests",
       "auth": "session",
@@ -323,6 +341,15 @@
       "auth": "session",
       "stability": "stable",
       "implemented": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me/visibility",
+      "auth": "session",
+      "flag": "FEATURE_SOCIAL",
+      "stability": "unstable",
+      "implemented": false,
+      "stage": "E5"
     },
     {
       "method": "PATCH",

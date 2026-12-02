@@ -60,7 +60,7 @@ func TestCopyProposalIsOnlyAProposal(t *testing.T) {
 	leaderTrade(t, srv, leader, "4")
 
 	payload := mustParse(t, mustDo(t, srv, "GET", "/api/v1/copy/proposals", "", follower.user.headers()))
-	list, _ := ObjGet(payload, "proposals").([]any)
+	list, _ := ObjGet(payload, "items").([]any)
 	if len(list) != 1 {
 		t.Fatalf("proposals: %s", string(MarshalJS(payload)))
 	}
@@ -86,7 +86,7 @@ func TestCopyProposalChargesOnceAndReleasesOnReject(t *testing.T) {
 	leaderTrade(t, srv, leader, "4")
 
 	payload := mustParse(t, mustDo(t, srv, "GET", "/api/v1/copy/proposals", "", follower.user.headers()))
-	list, _ := ObjGet(payload, "proposals").([]any)
+	list, _ := ObjGet(payload, "items").([]any)
 	if len(list) != 1 {
 		t.Fatalf("proposals: %d, want 1 (%s)", len(list), string(MarshalJS(payload)))
 	}
@@ -107,7 +107,7 @@ func TestCopyProposalChargesOnceAndReleasesOnReject(t *testing.T) {
 	// A new leader operation makes a new proposal; rejecting it gives the quota back.
 	leaderTrade(t, srv, leader, "4")
 	payload = mustParse(t, mustDo(t, srv, "GET", "/api/v1/copy/proposals", "", follower.user.headers()))
-	list, _ = ObjGet(payload, "proposals").([]any)
+	list, _ = ObjGet(payload, "items").([]any)
 	latest, _ := list[0].(JObj)
 	latestConf := strField(latest, "confirmationId")
 	mustDo(t, srv, "POST", "/api/v1/confirmations/"+latestConf+"/present", "", follower.user.headers())
@@ -120,7 +120,7 @@ func TestCopyProposalChargesOnceAndReleasesOnReject(t *testing.T) {
 	}
 	states := map[string]string{}
 	payload = mustParse(t, mustDo(t, srv, "GET", "/api/v1/copy/proposals", "", follower.user.headers()))
-	list, _ = ObjGet(payload, "proposals").([]any)
+	list, _ = ObjGet(payload, "items").([]any)
 	for _, item := range list {
 		obj, _ := item.(JObj)
 		states[strField(obj, "id")] = strField(obj, "state")
@@ -161,5 +161,33 @@ func TestCopyRequiresPublicLeaderAndCapWithinLimit(t *testing.T) {
 	}
 	if st, body := doJSON(t, srv, "POST", "/api/v1/copy", fmt.Sprintf(`{"leaderHandle":%q,"capUsd":999}`, leader.handle), follower.user.headers()); st != 422 || !hasErrorCode(body, "COPY_CAP_EXCEEDED") {
 		t.Fatalf("tope: %d %s", st, body)
+	}
+}
+
+// TestCopyProposalTradesTheClampedAmount: the follower's confirmation trades
+// what the counter reserved — the leader's trade clamped to the follower's cap —
+// so a cap below the leader's operation cannot be exceeded by confirming it.
+func TestCopyProposalTradesTheClampedAmount(t *testing.T) {
+	_, srv, leader, follower := copySetup(t)
+	if st, body := doJSON(t, srv, "POST", "/api/v1/copy", fmt.Sprintf(`{"leaderHandle":%q,"capUsd":2}`, leader.handle), follower.user.headers()); st != 201 {
+		t.Fatalf("copy: %d %s", st, body)
+	}
+	leaderTrade(t, srv, leader, "4")
+
+	payload := mustParse(t, mustDo(t, srv, "GET", "/api/v1/copy/proposals", "", follower.user.headers()))
+	list, _ := ObjGet(payload, "items").([]any)
+	if len(list) != 1 {
+		t.Fatalf("items: %s", string(MarshalJS(payload)))
+	}
+	proposal, _ := list[0].(JObj)
+	if numField(proposal, "amountUsd") != 2 || numField(proposal, "reservedUsd") != 2 {
+		t.Fatalf("propuesta %s, want amountUsd y reservedUsd 2", string(MarshalJS(proposal)))
+	}
+	if strField(proposal, "leaderHandle") != leader.handle || strField(proposal, "confirmationId") == "" {
+		t.Fatalf("propuesta sin leaderHandle o sin confirmationId: %s", string(MarshalJS(proposal)))
+	}
+	conf := mustParse(t, mustDo(t, srv, "GET", "/api/v1/confirmations/"+strField(proposal, "confirmationId"), "", follower.user.headers()))
+	if numField(conf, "amountUsd") != 2 {
+		t.Fatalf("la confirmation del seguidor se armó por %v, want 2", ObjGet(conf, "amountUsd"))
 	}
 }

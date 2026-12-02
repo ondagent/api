@@ -103,5 +103,47 @@
         "message": "No hay precio de referencia para valuar el monto: no se puede aplicar el límite."
       }
     }
+  },
+  "POST /api/v1/quotes (paper)": {
+    "status": 200,
+    "body": {
+      "quoteId": "q_01",
+      "inAmount": "4000000",
+      "outAmount": "51234567",
+      "minOut": "50978000",
+      "slippageBps": 50,
+      "priceImpactPct": 0.12,
+      "expiresAt": "2026-12-02T15:00:30.000Z",
+      "warning": null,
+      "mode": "paper",
+      "simulated": true,
+      "gas": {
+        "totalLamports": 5000
+      },
+      "quoteAgeMs": 0,
+      "limit": {
+        "notice": "límite provisional de USD 15, revisar antes de abrir al público"
+      }
+    }
+  },
+  "GET /api/v1/confirmations/{id} (paper)": {
+    "status": 200,
+    "body": {
+      "id": "c_01",
+      "status": "pending_confirmation",
+      "mode": "paper",
+      "simulated": true,
+      "symbol": "SPYx",
+      "side": "buy",
+      "amountUsd": 4,
+      "quotedOut": 0.51234567,
+      "minOut": 0.50978,
+      "slippageBps": 50,
+      "priceImpactPct": 0.12,
+      "expiresAt": "2026-12-02T15:00:30.000Z",
+      "txSignature": null,
+      "gas": null,
+      "walletAddress": null
+    }
   }
 }

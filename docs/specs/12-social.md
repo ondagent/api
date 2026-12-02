@@ -44,7 +44,10 @@ Con `hideAmounts:true` los montos van en `null` **y** los campos de monto no exi
 
 | Método | Ruta | Notas |
 |---|---|---|
+| GET | `/api/v1/me/visibility` | visibilidad propia vigente `{handle, portfolio, hideAmounts}`; sin handle responde el default efectivo (`private`, montos ocultos) en vez de error, para que el control se pinte antes del onboarding |
 | PATCH | `/api/v1/me/visibility` | `{portfolio:"private"\|"friends"\|"public", hideAmounts:bool}` → 200 con el estado nuevo |
+| GET | `/api/v1/friends` | amistades aceptadas del que llama: `items:[{userId, handle, displayName, since}]`, `total`; un bloqueo borra la arista, así que el bloqueado nunca aparece |
+| GET | `/api/v1/friends/requests` | solicitudes **recibidas** pendientes: `items:[{id, userId, handle, displayName, createdAt}]`, `total`; las enviadas no se listan porque lo único que se puede hacer con ellas es esperar |
 | POST | `/api/v1/friends/requests` | `{handle}`; repetir devuelve la solicitud vigente (idempotente); tope 20/día → `RATE_LIMITED` |
 | POST | `/api/v1/friends/requests/{id}/accept` | solo el destinatario; 404 uniforme |
 | POST | `/api/v1/friends/requests/{id}/decline` | ídem |
@@ -55,17 +58,23 @@ Con `hideAmounts:true` los montos van en `null` **y** los campos de monto no exi
 | POST / DELETE | `/api/v1/blocks/{userId}` | rompe amistad, follows y copy en ambos sentidos; suma el caso «bloqueado» a la matriz |
 | POST | `/api/v1/copy` | `{leaderHandle, capUsd}`; `capUsd <= USER_DAILY_LIMIT_USD` |
 | DELETE | `/api/v1/copy/{leaderHandle}` | cancela; las propuestas pendientes se liberan |
-| GET | `/api/v1/copy/proposals` | cola del seguidor con `{id, leaderHandle, symbol, side, amountUsd, expiresAt, state}` |
+| GET | `/api/v1/copy/proposals` | cola del seguidor: `items:[{id, confirmationId, leaderHandle, symbol, side, amountUsd, reservedUsd, expiresAt, state}]`, `total` |
 
 ## Copy: reserva, consumo y liberación
 
 Cada operación del líder (paper) emite, para cada seguidor activo, una propuesta:
 
-- La propuesta **reserva** cupo en el contador compartido (spec 13) por `min(amountUsd del líder escalado al capUsd del seguidor, capUsd)`.
+- La propuesta **reserva** cupo en el contador compartido (spec 13) por `min(amountUsd del líder, capUsd)`, y **la confirmation del seguidor se arma por ese mismo monto**: lo que se cobra es exactamente lo que el contador reservó. Antes de este ajuste la confirmation se armaba por el monto del líder y sólo se reservaba el tope, así que un `capUsd` menor que la operación del líder se podía exceder confirmando.
 - Pasa a **consumido** cuando el seguidor la confirma y la operación queda `executed`.
 - Se **libera** si el seguidor la rechaza, si vence (`GATE_TTL_MS`), si la suscripción se cancela o si el movimiento paper no llega a ejecutarse. Recibir depósitos y usar faucet no modifican el cupo.
 - Una propuesta **nunca** se ejecuta sola: sin `confirm` del seguidor, vence y libera.
 - Si el cupo no alcanza al momento de emitir, la propuesta no se crea y el seguidor recibe el evento `copy_proposal_skipped` con `reason:"limit"` (no bloquea al líder).
+
+## La cola es un índice hacia el gate, no una orden
+
+Ninguna propuesta lleva un verbo propio. `GET /api/v1/copy/proposals` entrega el `id` de la propuesta y el `confirmationId` del seguidor, y lo único accionable es el segundo: la propuesta se confirma o se rechaza por `POST /api/v1/confirmations/{confirmationId}/present|confirm|reject`, la misma puerta que cualquier otra operación paper. No hay `POST /api/v1/copy/proposals` porque una propuesta no es una orden: se convierte en una recién cuando el seguidor la confirma con su propia confirmation, y un segundo verbo que "aceptara" una propuesta sería una segunda ruta de ejecución que el gate no podría distinguir.
+
+Un `confirmationId` ausente significa que la propuesta no está en condiciones de confirmarse; el cliente lo trata como tal en vez de inventar un id.
 
 ## Errores nuevos
 

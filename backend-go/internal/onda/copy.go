@@ -102,28 +102,42 @@ func (a *App) handleDeleteCopy(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+// handleCopyProposals is the follower's queue. Each item carries the follower's
+// own confirmation id, because that — not the proposal — is what the client
+// hands to the gate; the proposal only records the reservation.
 func (a *App) handleCopyProposals(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("cache-control", "no-store")
 	ctx := &reqCtx{}
 	if err := a.auth(r, ctx); err != nil {
 		return err
 	}
-	rows := a.db.AllRows("SELECT p.* FROM copy_proposals p JOIN copy_subscriptions s ON s.id=p.subscription_id WHERE s.follower_id=? ORDER BY p.created_at DESC LIMIT 50", ctx.userID)
-	out := []any{}
+	rows := a.db.AllRows(`SELECT p.*, u.handle AS leader_handle, c.amount_in_atomic AS traded_amount_atomic
+		FROM copy_proposals p
+		JOIN copy_subscriptions s ON s.id=p.subscription_id
+		JOIN users u ON u.id=s.leader_id
+		LEFT JOIN confirmations c ON c.id=p.follower_confirmation_id
+		WHERE s.follower_id=? ORDER BY p.created_at DESC LIMIT 50`, ctx.userID)
+	items := []any{}
 	for _, p := range rows {
 		item := O(
-			F("id", p.Str("id")), F("state", p.Str("state")),
-			F("reservedUsd", p.Num("reserved_usd")), F("expiresAt", nullableStr(p, "expires_at")),
-			F("confirmationId", nullableStr(p, "follower_confirmation_id")),
+			F("id", p.Str("id")),
+			F("confirmationId", nullableOrEmpty(p, "follower_confirmation_id")),
+			F("leaderHandle", p.Str("leader_handle")),
+			F("reservedUsd", p.Num("reserved_usd")),
+			F("expiresAt", nullableStr(p, "expires_at")),
+			F("state", p.Str("state")),
 		)
+		if raw, ok := p.StrOK("traded_amount_atomic"); ok && raw != "" {
+			item = append(item, F("amountUsd", atomicToFloat(raw, USDC.Decimals)))
+		}
 		if conf := p.Str("leader_confirmation_id"); conf != "" {
 			if c := a.db.GetRow("SELECT symbol,side FROM confirmations WHERE id=?", conf); c != nil {
 				item = append(item, F("symbol", c.Str("symbol")), F("side", c.Str("side")))
 			}
 		}
-		out = append(out, item)
+		items = append(items, item)
 	}
-	writeJSON(w, 200, O(F("proposals", out)))
+	writeJSON(w, 200, O(F("items", items), F("total", len(items))))
 	return nil
 }
 
@@ -155,7 +169,7 @@ func (a *App) emitCopyProposals(leaderConf *Row) {
 				F("leaderConfirmationId", leaderConf.Str("id")), F("reservedUsd", reserved), F("reason", "limit")))
 			continue
 		}
-		confID, expiresAt, err := a.copyConfirmation(follower, leaderConf)
+		confID, expiresAt, err := a.copyConfirmation(follower, leaderConf, reserved)
 		if err != nil {
 			a.settleLimit(proposalID, limitStateReleased)
 			continue
@@ -169,16 +183,17 @@ func (a *App) emitCopyProposals(leaderConf *Row) {
 }
 
 // copyConfirmation builds the follower's own paper quote and confirmation. It
-// is their trade: their wallet, their amount, their decision.
-func (a *App) copyConfirmation(followerID string, leaderConf *Row) (string, string, error) {
+// is their trade: their wallet, their amount, their decision. The amount is the
+// one already reserved for the proposal — the leader's trade clamped to the
+// follower's cap — so what is charged is exactly what the counter booked.
+func (a *App) copyConfirmation(followerID string, leaderConf *Row, reservedUsd float64) (string, string, error) {
 	wallet := a.db.GetRow("SELECT id FROM wallets WHERE user_id=? ORDER BY created_at LIMIT 1", followerID)
 	if wallet == nil {
 		return "", "", makeErr("WALLET_REQUIRED", "El seguidor no tiene wallet", 409)
 	}
-	usd := atomicToFloat(leaderConf.Str("amount_in_atomic"), USDC.Decimals)
 	q, _, err := a.CreateQuote(QuoteRequest{
 		UserID: followerID, WalletID: wallet.Str("id"), Symbol: leaderConf.Str("symbol"),
-		AmountUSD: usd, Side: leaderConf.Str("side"), Mode: execModePaper,
+		AmountUSD: reservedUsd, Side: leaderConf.Str("side"), Mode: execModePaper,
 	})
 	if err != nil {
 		return "", "", err

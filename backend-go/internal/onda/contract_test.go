@@ -496,3 +496,38 @@ func TestRateLimitPerUser(t *testing.T) {
 	}
 	_ = time.Now
 }
+
+// TestPaperResponsesSaySimulated: una operación paper no toca la cadena, así que
+// la quote, la tarjeta, la confirmation y su confirm lo declaran en la respuesta
+// en vez de dejarlo a la interpretación del cliente.
+func TestPaperResponsesSaySimulated(t *testing.T) {
+	_, srv, err := ServeTest(t, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := mkUser(t, srv, "simulated@test.dev")
+
+	quote := mustParse(t, mustDo(t, srv, "POST", "/api/v1/quotes", `{"symbol":"SPYx","amountUsd":10}`, user.headers()))
+	if v, _ := ObjGet(quote, "simulated").(bool); !v {
+		t.Fatalf("quote paper sin simulated: %s", string(MarshalJS(quote)))
+	}
+	if s := strField(quote, "mode"); s != "paper" {
+		t.Fatalf("quote mode %q", s)
+	}
+
+	chat := mustParse(t, mustDo(t, srv, "POST", "/api/v1/chat/message", `{"message":"Invertí 5 USD en el S&P 500"}`, user.headers()))
+	card, _ := ObjGet(chat, "confirmation").(JObj)
+	if v, _ := ObjGet(card, "simulated").(bool); !v {
+		t.Fatalf("tarjeta paper sin simulated: %s", string(MarshalJS(card)))
+	}
+	confID := strField(card, "id")
+	detail := mustParse(t, mustDo(t, srv, "GET", "/api/v1/confirmations/"+confID, "", user.headers()))
+	if v, _ := ObjGet(detail, "simulated").(bool); !v {
+		t.Fatalf("confirmation paper sin simulated: %s", string(MarshalJS(detail)))
+	}
+	mustDo(t, srv, "POST", "/api/v1/confirmations/"+confID+"/present", "", user.headers())
+	done := mustParse(t, mustDo(t, srv, "POST", "/api/v1/confirmations/"+confID+"/confirm", "", user.headers()))
+	if v, _ := ObjGet(done, "simulated").(bool); !v {
+		t.Fatalf("confirm paper sin simulated: %s", string(MarshalJS(done)))
+	}
+}
