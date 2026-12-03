@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 )
 
@@ -19,6 +20,17 @@ const (
 	walletBindTTLMs     = 5 * 60 * 1000
 	walletProviderPrivy = "privy"
 )
+
+// supportedWalletProviders lists the matrix in the order the refusal names it,
+// so a client can read the accepted values straight out of the error.
+func supportedWalletProviders() string {
+	names := make([]string, 0, len(walletProviders))
+	for name := range walletProviders {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return strings.Join(names, " o ")
+}
 
 var walletProviders = map[string]bool{
 	walletProviderPrivy:     true,
@@ -172,12 +184,16 @@ func (a *App) bindVerifiedWallet(r *http.Request, userID string, body JObj) (*Ro
 	if err != nil {
 		return nil, err
 	}
+	// The default is the provider the panel binds and the transfer gate accepts.
+	// Defaulting to "privy" bound a wallet the user could see and the gate then
+	// refused with WALLET_REQUIRED, which is BER-55. Anything the matrix does not
+	// name is refused here with the values it does name, never silently coerced.
 	provider := JSStrValue(nz(bodyField(body, "provider")))
 	if provider == "" {
-		provider = walletProviderPrivy
+		provider = walletProviderConnected
 	}
 	if !walletProviders[provider] {
-		return nil, makeErr("VALIDATION", "Proveedor de wallet no soportado", 422)
+		return nil, makeErr("VALIDATION", "Proveedor de wallet no soportado: usá "+supportedWalletProviders()+".", 422)
 	}
 	tx, err := a.db.BeginTx(r.Context(), nil)
 	if err != nil {
