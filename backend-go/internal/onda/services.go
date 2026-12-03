@@ -1,6 +1,7 @@
 package onda
 
 import (
+	"database/sql"
 	"fmt"
 	"math"
 	"strings"
@@ -40,39 +41,54 @@ type PaperBalances struct {
 }
 
 func paperBalances(app *App, userID, walletID string) PaperBalances {
-	rows := app.db.AllRows("SELECT kind,symbol,mint,amount_atomic FROM paper_ledger WHERE user_id=? AND wallet_id=?", userID, walletID)
+	bal, err := readPaperBalances(app.db.Query, userID, walletID)
+	if err != nil {
+		return PaperBalances{USDCAtomic: "0"}
+	}
+	return bal
+}
+
+func readPaperBalances(query func(string, ...any) (*sql.Rows, error), userID, walletID string) (PaperBalances, error) {
+	rows, err := query("SELECT kind,COALESCE(symbol,''),COALESCE(mint,''),amount_atomic FROM paper_ledger WHERE user_id=? AND wallet_id=?", userID, walletID)
+	if err != nil {
+		return PaperBalances{}, err
+	}
+	defer rows.Close()
 	usdc := "0"
 	order := []string{}
 	pos := map[string]*PaperPosition{}
-	get := func(mint string) *PaperPosition {
-		if p, ok := pos[mint]; ok {
+	own := func(symbol, mint string) *PaperPosition {
+		if p := pos[mint]; p != nil {
 			return p
 		}
-		return nil
+		p := &PaperPosition{Symbol: symbol, Mint: mint, AmountAtomic: "0"}
+		pos[mint] = p
+		order = append(order, mint)
+		return p
 	}
-	for _, r := range rows {
-		kind := r.Str("kind")
-		amt := r.Str("amount_atomic")
+	for rows.Next() {
+		var kind, symbol, mint, amt string
+		if err := rows.Scan(&kind, &symbol, &mint, &amt); err != nil {
+			return PaperBalances{}, err
+		}
 		switch kind {
 		case "paper_faucet", "paper_sell_credit":
 			usdc = bigAddSigned(usdc, amt)
 		case "paper_buy_debit":
 			usdc = bigAddSigned(usdc, bigNegate(amt))
-		case "paper_buy_credit":
-			p := get(r.Str("mint"))
-			if p == nil {
-				p = &PaperPosition{Symbol: r.Str("symbol"), Mint: r.Str("mint"), AmountAtomic: "0"}
-				pos[r.Str("mint")] = p
-				order = append(order, r.Str("mint"))
-			}
+		case "paper_buy_credit", "paper_sell_debit":
+			p := own(symbol, mint)
 			p.AmountAtomic = bigAddSigned(p.AmountAtomic, amt)
-		case "paper_sell_debit":
-			p := get(r.Str("mint"))
-			if p == nil {
-				p = &PaperPosition{Symbol: r.Str("symbol"), Mint: r.Str("mint"), AmountAtomic: "0"}
-				pos[r.Str("mint")] = p
-				order = append(order, r.Str("mint"))
+		case "paper_transfer_debit", "paper_transfer_credit":
+			// These rows are signed: the debit is stored negative and the credit
+			// positive, so adding one moves the balance in its own direction. The
+			// USDC row is recognised by symbol: the mint depends on the cluster,
+			// so the testnet USDC address never matches the mainnet constant.
+			if symbol == "USDC" {
+				usdc = bigAddSigned(usdc, amt)
+				continue
 			}
+			p := own(symbol, mint)
 			p.AmountAtomic = bigAddSigned(p.AmountAtomic, amt)
 		}
 	}
@@ -83,7 +99,7 @@ func paperBalances(app *App, userID, walletID string) PaperBalances {
 			out.Positions = append(out.Positions, *p)
 		}
 	}
-	return out
+	return out, rows.Err()
 }
 
 func dailyPaperSpentUsd(app *App, userID string) float64 {

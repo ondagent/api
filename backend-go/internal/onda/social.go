@@ -284,7 +284,7 @@ func (a *App) handleListFriendRequests(w http.ResponseWriter, r *http.Request) e
 func (a *App) userPaperView(userID string) (usdcAtomic string, amounts map[string]string) {
 	usdc := "0"
 	amounts = map[string]string{}
-	rows := a.db.AllRows("SELECT kind,mint,amount_atomic FROM paper_ledger WHERE user_id=?", userID)
+	rows := a.db.AllRows("SELECT kind,symbol,mint,amount_atomic FROM paper_ledger WHERE user_id=?", userID)
 	for _, r := range rows {
 		amt := r.Str("amount_atomic")
 		switch r.Str("kind") {
@@ -296,6 +296,12 @@ func (a *App) userPaperView(userID string) (usdcAtomic string, amounts map[strin
 			amounts[r.Str("mint")] = bigAddSigned(amounts[r.Str("mint")], amt)
 		case "paper_sell_debit":
 			amounts[r.Str("mint")] = bigAddSigned(amounts[r.Str("mint")], bigNegate(amt))
+		case "paper_transfer_debit", "paper_transfer_credit":
+			if r.Str("symbol") == "USDC" {
+				usdc = bigAddSigned(usdc, amt)
+			} else {
+				amounts[r.Str("mint")] = bigAddSigned(amounts[r.Str("mint")], amt)
+			}
 		}
 	}
 	return usdc, amounts

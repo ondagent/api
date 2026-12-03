@@ -1,7 +1,9 @@
 package onda
 
 import (
+	"database/sql"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"math/big"
 	"net/http"
@@ -289,23 +291,133 @@ func mathMax0(v float64) float64 {
 }
 
 // executePaperTransfer closes a transfer in paper mode: there is no chain to
-// write to, so the confirmation is recorded as executed and the daily counter
-// keeps its quota. Nothing claims a signature that does not exist.
+// write to. The debit is unconditional —money left the source whatever the
+// destination is— and the credit exists only when the destination is a wallet
+// this deployment serves; an external destination has nobody to credit, so the
+// ledger records the debit alone. Nothing claims a signature that does not exist.
 func (a *App) executePaperTransfer(c *Row) (JObj, error) {
 	now := NowIso()
-	if _, err := a.db.Exec("UPDATE confirmations SET status='executed', executed_at=? WHERE id=?", now, c.Str("id")); err != nil {
+	cid := c.Str("id")
+	t := a.db.GetRow("SELECT * FROM transfers WHERE confirmation_id=?", cid)
+	if t == nil {
+		return nil, makeErr("TRANSFER_NOT_FOUND", "Transferencia no encontrada", 404)
+	}
+	mint, allowed := a.mintSymbol(t.Str("mint"))
+	if !allowed {
+		return nil, makeErr("MINT_NOT_ALLOWED", "Solo se pueden transferir SOL y el USDC de la red configurada", 422)
+	}
+	tx, err := a.db.Begin()
+	if err != nil {
 		return nil, err
 	}
-	a.db.Run("UPDATE transfers SET state=? WHERE confirmation_id=?", transferStateExecuted, c.Str("id"))
-	a.settleLimit(c.Str("id"), limitStateConsumed)
-	AppendAudit(a.db, strPtr(c.Str("id")), strPtr(c.Str("user_id")), "executed", O(F("mode", "paper"), F("kind", confirmationKindTransfer)))
-	t := a.db.GetRow("SELECT * FROM transfers WHERE confirmation_id=?", c.Str("id"))
+	defer tx.Rollback()
+	// The debit keeps the ledger's leg convention — its confirmation_id is
+	// cid+":debit", the same suffix the monthly rollup trims — so the guard has
+	// to look for both ids: an external destination has no credit row to find.
+	var seen string
+	executed := false
+	switch err := tx.QueryRow("SELECT id FROM paper_ledger WHERE confirmation_id IN (?,?) LIMIT 1", cid, cid+":debit").Scan(&seen); {
+	case errors.Is(err, sql.ErrNoRows):
+		lockWallet := "SELECT id FROM wallets WHERE id=? AND user_id=?"
+		if a.db.isPostgres() {
+			lockWallet += " FOR UPDATE"
+		}
+		var walletID string
+		if err := tx.QueryRow(lockWallet, t.Str("wallet_id"), c.Str("user_id")).Scan(&walletID); err != nil {
+			return nil, err
+		}
+		bal, err := readPaperBalances(tx.Query, c.Str("user_id"), walletID)
+		if err != nil {
+			return nil, err
+		}
+		available := bal.USDCAtomic
+		if mint.Symbol != "USDC" {
+			available = "0"
+			for _, p := range bal.Positions {
+				if p.Mint == mint.Mint {
+					available = p.AmountAtomic
+					break
+				}
+			}
+		}
+		if bigCmp(available, t.Str("amount_atomic")) < 0 {
+			code := "INSUFFICIENT_PAPER_BALANCE"
+			res, err := tx.Exec("UPDATE confirmations SET status='failed', error_code=?, decided_at=?, decided_by=? WHERE id=? AND status='pending_confirmation'",
+				code, now, c.Str("user_id"), cid)
+			if err != nil {
+				return nil, err
+			}
+			if n, err := res.RowsAffected(); err != nil {
+				return nil, err
+			} else if n != 1 {
+				return nil, makeErr("CONFIRMATION_NOT_PENDING", "La propuesta ya no está pendiente.", 409)
+			}
+			if _, err := tx.Exec("UPDATE transfers SET state=?, error_code=? WHERE confirmation_id=?", transferStateFailed, code, cid); err != nil {
+				return nil, err
+			}
+			if _, err := tx.Exec("UPDATE daily_limit_usage SET state=? WHERE ref_id=? AND state=?", limitStateReleased, cid, limitStateReserved); err != nil {
+				return nil, err
+			}
+			if err := tx.Commit(); err != nil {
+				return nil, err
+			}
+			userID := c.Str("user_id")
+			AppendAudit(a.db, &cid, &userID, "failed", O(F("code", code), F("kind", confirmationKindTransfer)))
+			a.hub.Confirmation(userID, a.db.GetRow("SELECT * FROM confirmations WHERE id=?", cid))
+			return nil, makeErr(code, "El saldo paper de la wallet de origen no alcanza para esta transferencia.", 422)
+		}
+		res, err := tx.Exec("UPDATE confirmations SET status='executed', executed_at=?, decided_at=?, decided_by=? WHERE id=? AND status='pending_confirmation'",
+			now, now, c.Str("user_id"), cid)
+		if err != nil {
+			return nil, err
+		}
+		if n, err := res.RowsAffected(); err != nil {
+			return nil, err
+		} else if n != 1 {
+			return nil, makeErr("CONFIRMATION_NOT_PENDING", "La propuesta ya no está pendiente.", 409)
+		}
+		if _, err := tx.Exec("UPDATE transfers SET state=? WHERE confirmation_id=?", transferStateExecuted, cid); err != nil {
+			return nil, err
+		}
+		if _, err := tx.Exec("INSERT INTO paper_ledger VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+			ID(), c.Str("user_id"), t.Str("wallet_id"), "paper_transfer_debit", mint.Symbol, mint.Mint,
+			"-"+t.Str("amount_atomic"), t.Num("amount_usd"), cid+":debit", nil, now); err != nil {
+			return nil, err
+		}
+		var destUser, destWallet string
+		err = tx.QueryRow("SELECT user_id,id FROM wallets WHERE solana_address=? AND provider=? AND unbound_at IS NULL",
+			t.Str("to_address"), walletProviderConnected).Scan(&destUser, &destWallet)
+		if err == nil {
+			if _, err := tx.Exec("INSERT INTO paper_ledger VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+				ID(), destUser, destWallet, "paper_transfer_credit", mint.Symbol, mint.Mint,
+				t.Str("amount_atomic"), nil, cid, nil, now); err != nil {
+				return nil, err
+			}
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		if _, err := tx.Exec("UPDATE daily_limit_usage SET state=? WHERE ref_id=? AND state=?", limitStateConsumed, cid, limitStateReserved); err != nil {
+			return nil, err
+		}
+		executed = true
+	case err != nil:
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	if executed {
+		userID := c.Str("user_id")
+		AppendAudit(a.db, &cid, &userID, "confirmed", O(F("decidedBy", userID)))
+		AppendAudit(a.db, &cid, &userID, "executed", O(F("mode", "paper"), F("kind", confirmationKindTransfer)))
+		a.hub.Confirmation(userID, a.db.GetRow("SELECT * FROM confirmations WHERE id=?", cid))
+	}
 	return O(
-		F("id", c.Str("id")), F("kind", confirmationKindTransfer), F("status", "executed"),
+		F("id", cid), F("kind", confirmationKindTransfer), F("status", "executed"),
 		F("mode", "paper"), F("network", a.chain().network()),
 		F("to", t.Str("to_address")), F("mint", t.Str("mint")), F("amountAtomic", t.Str("amount_atomic")),
 		F("amountUsd", t.Num("amount_usd")),
-		F("message", "Transferencia registrada en modo paper: no se movió nada on-chain. El tope diario ya cuenta este monto."),
+		F("message", "Transferencia registrada en modo paper: el saldo paper ya la refleja y no se movió nada on-chain. El tope diario ya cuenta este monto."),
 	), nil
 }
 

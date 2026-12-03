@@ -215,10 +215,11 @@ func monthLedgerSQL(db *DB) string {
 	return `WITH ledger AS (
 		SELECT *,CASE WHEN kind IN ('paper_buy_debit','paper_sell_debit') AND ` + isDebit + `
 		THEN ` + trimLegSuffix + ` ELSE COALESCE(confirmation_id,id) END AS trade_id
-		FROM paper_ledger WHERE user_id=? AND created_at>=? AND created_at<? AND kind<>'paper_faucet'
+		FROM paper_ledger WHERE user_id=? AND created_at>=? AND created_at<?
+		AND kind NOT IN ('paper_faucet','paper_transfer_debit','paper_transfer_credit')
 		UNION ALL
 		SELECT c.id,c.user_id,c.wallet_id,'unreconciled',NULL,NULL,'',NULL,NULL,NULL,c.executed_at,c.id
-		FROM confirmations c WHERE c.user_id=? AND c.status='executed' AND c.mode='paper'
+		FROM confirmations c WHERE c.user_id=? AND c.status='executed' AND c.mode='paper' AND c.kind<>'transfer'
 		AND c.executed_at>=? AND c.executed_at<? AND NOT EXISTS (
 			SELECT 1 FROM paper_ledger WHERE user_id=c.user_id AND confirmation_id IN (c.id,c.id||':debit')
 		)
