@@ -106,6 +106,7 @@ func TestTransferGatePresentAndPaperConfirm(t *testing.T) {
 	app, srv, user := e3App(t, nil, nil)
 	other := mkUser(t, srv, "e3-gate@test.dev")
 	walletID := boundWallet(t, app, user)
+	fundPaper(t, srv, user, walletID)
 	payload := fmt.Sprintf("{\"walletId\":%q,\"mint\":\"USDC\",\"amountAtomic\":\"3000000\",\"to\":%q,\"transferId\":\"flow\"}",
 		walletID, newWalletKey(t).address)
 	st, body := doJSON(t, srv, "POST", "/api/v1/transfers", payload, user.headers())
@@ -140,9 +141,9 @@ func TestTransferGatePresentAndPaperConfirm(t *testing.T) {
 	if row == nil || row.Str("state") != limitStateConsumed {
 		t.Fatal("an executed transfer consumes its reservation")
 	}
-	// The transfer is not a paper buy: the paper ledger stays untouched.
-	if a := app.db.GetRow("SELECT id FROM paper_ledger WHERE confirmation_id=?", id); a != nil {
-		t.Fatal("a transfer must not write to the paper ledger")
+	debit := app.db.GetRow("SELECT kind FROM paper_ledger WHERE confirmation_id=?", id+":debit")
+	if debit == nil || debit.Str("kind") != "paper_transfer_debit" {
+		t.Fatal("an executed paper transfer needs a debit, not a swap ledger entry")
 	}
 }
 

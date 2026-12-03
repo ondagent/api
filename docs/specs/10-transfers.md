@@ -99,6 +99,8 @@ Después siguen los endpoints del gate que ya existen: `POST /confirmations/{id}
 
 Valoración en USD: USDC = 1.00 exacto (peg), SOL = precio Jupiter `price/v3` de solo lectura. Si el precio no está disponible → `PRICE_UNAVAILABLE` 503 y **no se crea la transferencia** (no hay precio de respaldo inventado).
 
+En paper, `/confirm` verifica el saldo del activo en el ledger de la wallet de origen. A diferencia del flujo anterior, que aceptaba envíos sin fondeo, si el saldo no alcanza devuelve `422 INSUFFICIENT_PAPER_BALANCE`, no crea asientos y libera la reserva del tope diario. Si se ejecuta, debita el monto exacto del origen y acredita el mismo monto solo cuando el destino es otra wallet vinculada; para un destino externo registra únicamente el débito. El resultado y los asientos se guardan juntos, sin movimientos on-chain ni débitos duplicados al reintentar.
+
 ## Recibir depósitos (solo lectura)
 
 `GET /api/v1/wallets/{id}/deposits?since=<iso>&limit=50` (`session`):

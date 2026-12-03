@@ -343,8 +343,9 @@ func (a *App) paperPlanCheck(userID, walletID, symbol, side string, q *Row, p pl
 			return nil, unavailable
 		}
 		sellDebit := kind == "paper_sell_debit"
+		transferDebit := kind == "paper_transfer_debit"
 		magnitude := amount
-		if sellDebit {
+		if sellDebit || transferDebit {
 			magnitude = strings.TrimPrefix(amount, "-")
 		}
 		n, ok := positiveAtomic(magnitude)
@@ -353,6 +354,16 @@ func (a *App) paperPlanCheck(userID, walletID, symbol, side string, q *Row, p pl
 			ok = ok && mint == USDC.Mint
 		case "paper_buy_credit", "paper_sell_debit":
 			ok = ok && mint != USDC.Mint && ByMint(mint) != nil && (!sellDebit || magnitude != amount)
+		case "paper_transfer_debit", "paper_transfer_credit":
+			ok = ok && (mint == a.chain().usdcMint() || mint == solMint) && id != ""
+			if transferDebit {
+				ok = ok && magnitude != amount && strings.HasSuffix(id, ":debit") && len(id) > len(":debit")
+			} else {
+				ok = ok && !strings.HasSuffix(id, ":debit")
+			}
+			if mint == a.chain().usdcMint() {
+				mint = USDC.Mint
+			}
 		default:
 			ok = false
 		}
@@ -381,7 +392,7 @@ func (a *App) paperPlanCheck(userID, walletID, symbol, side string, q *Row, p pl
 		if bal[mint] == nil {
 			bal[mint] = new(big.Int)
 		}
-		if sellDebit || kind == "paper_buy_debit" {
+		if sellDebit || transferDebit || kind == "paper_buy_debit" {
 			n.Neg(n)
 		}
 		bal[mint].Add(bal[mint], n)

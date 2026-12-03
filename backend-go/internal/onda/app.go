@@ -1496,6 +1496,14 @@ func (a *App) handleConfirm(w http.ResponseWriter, r *http.Request) error {
 			return makeErr("confirmation_expired", "La cotización venció y la compra no se hizo. ¿Querés que te cotice de nuevo?", 409)
 		}
 	}
+	if c.Str("kind") == confirmationKindTransfer && a.execMode() == execModePaper {
+		out, err := a.executePaperTransfer(c)
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, out)
+		return nil
+	}
 	n, err := a.db.RunE("UPDATE confirmations SET status='confirmed', decided_at=?, decided_by=? WHERE id=? AND status='pending_confirmation'", NowIso(), ctx.userID, c.Str("id"))
 	if err != nil {
 		return err
@@ -1506,19 +1514,11 @@ func (a *App) handleConfirm(w http.ResponseWriter, r *http.Request) error {
 	AppendAudit(a.db, strPtr(c.Str("id")), &ctx.userID, "confirmed", O(F("decidedBy", ctx.userID)))
 	a.hub.Confirmation(ctx.userID, a.db.GetRow("SELECT * FROM confirmations WHERE id=?", c.Str("id")))
 	if c.Str("kind") == confirmationKindTransfer {
-		if a.execMode() == execModeReal {
-			signing, err := a.prepareTransferSigning(a.db.GetRow("SELECT * FROM confirmations WHERE id=?", c.Str("id")))
-			if err != nil {
-				return err
-			}
-			writeJSON(w, 200, signing)
-			return nil
-		}
-		out, err := a.executePaperTransfer(c)
+		signing, err := a.prepareTransferSigning(a.db.GetRow("SELECT * FROM confirmations WHERE id=?", c.Str("id")))
 		if err != nil {
 			return err
 		}
-		writeJSON(w, 200, out)
+		writeJSON(w, 200, signing)
 		return nil
 	}
 	if a.execMode() == execModeReal {
