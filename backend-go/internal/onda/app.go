@@ -1070,11 +1070,14 @@ func (a *App) handleCreateQuoteRoute(w http.ResponseWriter, r *http.Request) err
 	if err := csrfCheck(r, ctx); err != nil {
 		return err
 	}
+	amountUsd := JSNumValue(bodyField(body, "amountUsd"))
+	if math.IsNaN(amountUsd) || math.IsInf(amountUsd, 0) || amountUsd <= 0 {
+		return makeErr("VALIDATION", "amountUsd debe ser un monto finito mayor a cero en USD.", 422)
+	}
 	if err := a.checkQuoteBudget(); err != nil {
 		return err
 	}
 	symbol := JSStrValue(nz(bodyField(body, "symbol")))
-	amountUsd := JSNumValue(bodyField(body, "amountUsd"))
 	side := "buy"
 	if s, ok := bodyField(body, "side").(string); ok && s == "sell" {
 		side = "sell"
