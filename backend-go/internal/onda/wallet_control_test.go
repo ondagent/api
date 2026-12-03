@@ -280,3 +280,82 @@ func TestDeclarativeBindAlsoRefusesASecondOwner(t *testing.T) {
 		t.Fatalf("segunda cuenta declarativa: %d %s", st, body)
 	}
 }
+
+// e2AppWithTransfers is e2App with the transfer routes registered, which happens
+// at New() time: setting the flag on the app afterwards leaves the mux 404ing.
+func e2AppWithTransfers(t *testing.T) (*App, *httptest.Server, *authedUser) {
+	t.Helper()
+	app, srv, err := ServeTest(t, func(cfg *Config) {
+		cfg.FeatureWalletEmbedded = true
+		cfg.FeatureTransfers = true
+		cfg.PublicBaseURL = "https://onda.test"
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+	t.Cleanup(srv.Close)
+	return app, srv, mkUser(t, srv, "e2e3@test.dev")
+}
+
+// TestWalletBoundWithoutProviderCanTransfer is BER-55: a wallet bound through
+// the verified path without declaring a provider used to be stored as "privy",
+// and the transfer gate only accepts the provider the panel binds. The user saw
+// the wallet bound and the send died with a 409 WALLET_REQUIRED.
+func TestWalletBoundWithoutProviderCanTransfer(t *testing.T) {
+	app, srv, user := e2AppWithTransfers(t)
+	key := newWalletKey(t)
+
+	nonce, message := challenge(t, srv, user, key, "")
+	st, body := doJSON(t, srv, "POST", "/api/v1/wallets/connected",
+		fmt.Sprintf("{\"address\":%q,\"network\":\"devnet\",\"nonce\":%q,\"signature\":%q}", key.address, nonce, key.sign(message)),
+		user.headers())
+	if st != 200 {
+		t.Fatalf("bind sin provider: %d %s", st, body)
+	}
+	if got := strField(mustParse(t, body), "provider"); got != walletProviderConnected {
+		t.Fatalf("el bind sin provider guardó %q, want %q (es lo que el panel vincula y el gate acepta)", got, walletProviderConnected)
+	}
+	row := app.db.GetRow("SELECT * FROM wallets WHERE user_id=? AND solana_address=?", user.id, key.address)
+	if row == nil || row.Str("provider") != walletProviderConnected {
+		t.Fatalf("fila guardada: %v", row)
+	}
+
+	destination := boundWallet(t, app, mkUser(t, srv, "ber55-dest@test.dev"))
+	to := app.db.GetRow("SELECT solana_address FROM wallets WHERE id=?", destination)
+
+	st, body = doJSON(t, srv, "POST", "/api/v1/transfers",
+		fmt.Sprintf("{\"transferId\":%q,\"walletId\":%q,\"mint\":\"USDC\",\"amountAtomic\":\"1000000\",\"to\":%q}",
+			"tr-"+ID(), row.Str("id"), to.Str("solana_address")), user.headers())
+	if st != 201 {
+		t.Fatalf("envío con wallet vinculada sin provider: %d %s", st, body)
+	}
+}
+
+// A provider the matrix does not name is not silently coerced: the bind says
+// which values it accepts instead of guessing.
+func TestWalletBindRefusesAnUnsupportedProvider(t *testing.T) {
+	app, srv, user := e2AppWithTransfers(t)
+	key := newWalletKey(t)
+
+	nonce, message := challenge(t, srv, user, key, "")
+	st, body := doJSON(t, srv, "POST", "/api/v1/wallets/connected",
+		fmt.Sprintf("{\"address\":%q,\"network\":\"devnet\",\"provider\":\"metamask\",\"nonce\":%q,\"signature\":%q}",
+			key.address, nonce, key.sign(message)), user.headers())
+	if st != 422 || errCode(body) != "VALIDATION" {
+		t.Fatalf("provider no soportado: %d %s", st, body)
+	}
+	errObj, _ := ObjGet(mustParse(t, body), "error").(JObj)
+	msg := ""
+	if errObj != nil {
+		msg = strField(errObj, "message")
+	}
+	for _, want := range []string{walletProviderConnected, walletProviderPrivy} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("el 422 no nombra %q entre los valores soportados: %s", want, msg)
+		}
+	}
+	if n := len(app.db.AllRows("SELECT id FROM wallets WHERE solana_address=?", key.address)); n != 0 {
+		t.Fatalf("un provider rechazado guardó %d filas", n)
+	}
+}
